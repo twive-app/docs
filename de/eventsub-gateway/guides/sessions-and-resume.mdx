@@ -1,0 +1,301 @@
+---
+title: "Sessions und Resume"
+description: "Heartbeats, RESUME nach einem Verbindungsabbruch, RECONNECT und INVALID_SESSION – aus Sicht des Clients."
+icon: "rotate"
+---
+
+Eine Session überlebt ihre Verbindung: Solange du Heartbeats sendest und rechtzeitig RESUME machst, verliert eine
+abgebrochene Verbindung keine Events. Diese Anleitung zeigt, was dein Client tun muss; die Frames und ihre Felder stehen
+in der Referenz: [Verbindungsablauf](/de/eventsub-gateway/reference/connection-lifecycle).
+
+## Das Leben einer Session {#the-life-of-a-session}
+
+<Steps>
+  <Step title="Verbinden">
+    Öffne `wss://gateway.twive.app/?v=1`. Der Server sendet [HELLO](#heartbeats) und startet den Timer für IDENTIFY
+    oder RESUME – standardmäßig 30 Sekunden.
+  </Step>
+  <Step title="IDENTIFY">
+    Sende deine Zugangsdaten und Filter. [READY](/de/eventsub-gateway/reference/ready) legt die Session an: `sessionId`,
+    das App Access Token und die Nutzer, die deine Anwendung autorisiert haben.
+  </Step>
+  <Step title="Events empfangen">
+    Jeder DISPATCH trägt die nächste Sequenznummer `s` der Session. Sende die ganze Zeit Heartbeats.
+  </Step>
+  <Step title="Die Verbindung verlieren">
+    Netzwerkprobleme, ein Neustart des Gateways (RECONNECT), eine Token-Erneuerung (RECONNECT) – die Session bleibt
+    standardmäßig 2 Minuten im Gateway und sammelt in der Zeit die Events.
+  </Step>
+  <Step title="RESUME">
+    Verbinde dich erneut und sende RESUME mit `sessionId` und dem letzten `s`. Du bekommst die verpassten Events und
+    RESUMED – und die Session geht weiter, als wäre nichts passiert.
+  </Step>
+</Steps>
+
+Eine Session gehört immer zu genau einer Verbindung. Jedes IDENTIFY legt eine neue, eigene Session an; mehrere Sessions
+deiner Anwendung bekommen jeweils die Events (gefiltert nach ihren eigenen `events` und `shard`).
+
+## Heartbeats {#heartbeats}
+
+HELLO, der erste Frame nach dem Verbinden, trägt `heartbeatInterval` (standardmäßig 41250 ms). Ab da sendest du in
+jedem Intervall einen HEARTBEAT mit der letzten empfangenen Sequenznummer – oder `null` vor der ersten – und erwartest
+für jeden ein HEARTBEAT_ACK:
+
+<CodeGroup dropdown>
+```js Heartbeats
+let seq = null;
+
+socket.onmessage = ({data}) => {
+    const {op, d, s} = JSON.parse(data);
+    if (s !== null) seq = s;
+
+    if (op === 0) { // HELLO
+        setInterval(() => {
+            socket.send(JSON.stringify({op: 4, d: seq}));
+        }, d.heartbeatInterval);
+    }
+};
+```
+
+```python Heartbeats
+seq = None
+
+
+async def heartbeat(socket, interval):
+    while True:
+        await asyncio.sleep(interval / 1000)
+        await socket.send(json.dumps({"op": 4, "d": seq}))
+
+
+async for message in socket:
+    frame = json.loads(message)
+    if frame["s"] is not None:
+        seq = frame["s"]
+
+    if frame["op"] == 0:  # HELLO
+        interval = frame["d"]["heartbeatInterval"]
+        asyncio.create_task(heartbeat(socket, interval))
+```
+</CodeGroup>
+
+Bist du identifiziert und kommt 1,5 × `heartbeatInterval` lang kein Heartbeat, schließt der Server die Verbindung mit
+`4008` – die Session bleibt fortsetzbar, also verbinde dich erneut und mach RESUME.
+
+## Behalten, was du für RESUME brauchst {#keep-what-you-need-to-resume}
+
+Speichere `sessionId` aus [READY](/de/eventsub-gateway/reference/ready) und das letzte empfangene `s` – du brauchst
+beides für RESUME. Sequenznummern beginnen bei 1, zählen pro Session und kommen ohne Lücken an. Siehst du je eine
+Lücke in `s`, schließe die Verbindung (z. B. mit `4000`), verbinde dich erneut und mach RESUME mit dem letzten
+empfangenen `s`.
+
+<Warning>
+  Schließt du die Verbindung selbst mit `1000` oder `1001`, endet die Session – nimm einen anderen Code (z. B. `4000`),
+  wenn du danach RESUME machen willst.
+</Warning>
+
+## Nach einem Verbindungsabbruch fortsetzen {#resume-after-a-disconnect}
+
+<Steps>
+  <Step title="Dieselbe URL erneut verbinden">
+    Z. B. `wss://gateway.twive.app/?v=1`. Eine Session bleibt standardmäßig 2 Minuten nach dem Schließen ihrer
+    Verbindung fortsetzbar, auch über Neustarts des Gateways hinweg.
+  </Step>
+  <Step title="RESUME statt IDENTIFY senden">
+    Sende nach HELLO deine Zugangsdaten, die `sessionId` und das letzte empfangene `s` als `seq` (`0`, wenn keins):
+
+    ```json
+    {
+      "op": 2,
+      "d": {
+        "clientId": "…",
+        "clientSecret": "…",
+        "sessionId": "2b6c3e64-…",
+        "seq": 42
+      }
+    }
+    ```
+  </Step>
+  <Step title="Die verpassten Events und RESUMED empfangen">
+    Der Server liefert jedes verpasste Event in Reihenfolge mit seinem ursprünglichen `s` nach, danach `RESUMED`.
+    `RESUMED` trägt das aktuelle `accessToken` – nutze ab da dieses.
+  </Step>
+</Steps>
+
+Der Server behält standardmäßig die letzten 500 Events pro Session. Hast du mehr verpasst oder ist die Session
+abgelaufen, bekommst du INVALID_SESSION – [starte eine neue Session](#when-resume-doesnt-work).
+
+## RECONNECT {#reconnect}
+
+Das Gateway sendet RECONNECT und schließt direkt danach die Verbindung – verbinde dich erneut und mach RESUME:
+
+- `1012`: Das Gateway startet gleich neu.
+- `4012`: Nur deine Verbindungen sollen sich neu verbinden, z. B. einen Tag bevor das App Access Token abläuft. Das
+  RESUME erneuert das Token, und `RESUMED` trägt das neue `accessToken` – nutze es statt dem aus READY.
+
+## Wenn RESUME nicht klappt {#when-resume-doesnt-work}
+
+INVALID_SESSION heißt, dass IDENTIFY oder RESUME nicht geklappt hat (Session abgelaufen, zu viele verpasste Events, die
+Anwendung konnte nicht eingerichtet werden, Twitch oder das Gateway ist vorübergehend nicht erreichbar). Die Verbindung
+bleibt offen und die Zeit für IDENTIFY (standardmäßig 30 Sekunden) beginnt neu – warte 1–5 Sekunden und sende ein
+neues IDENTIFY, dann vergiss die alte `sessionId` und `s`.
+
+## RESUME oder IDENTIFY? {#resume-or-identify}
+
+Nach dem Schließen entscheidet der Code, was als Nächstes kommt – der Begründungstext ist nur für dein Log. Die
+vollständige Liste steht unter [Close Codes](/de/eventsub-gateway/reference/close-codes).
+
+| Close Code                                         | Was tun                                                                                                     |
+|----------------------------------------------------|-------------------------------------------------------------------------------------------------------------|
+| `1012`, `4012`                                     | RECONNECT kam vorher – sofort RESUME                                                                        |
+| `4000`, `4001`, `4002`, `4005`, `4008`             | RESUME; `4001`, `4002` und `4005` heißen, dein Client hat etwas Falsches gesendet – korrigiere es, sonst passiert es wieder |
+| `4007` nach READY                                  | Du hast zu viele Payloads gesendet – RESUME, und sende weniger                                              |
+| `4007` vor HELLO oder READY                        | Mit [Backoff](#reconnect-with-a-backoff) neu verbinden – ein [Verbindungslimit](/de/eventsub-gateway/reference/close-codes#connection-limits) |
+| `4003`, `4006`                                     | Mit einer neuen Session neu verbinden (IDENTIFY)                                                            |
+| `4004`, `4009`, `4010`, `4013`                     | Nicht neu verbinden – korrigiere Zugangsdaten, `v`, Filter oder Shard                                        |
+| `4011`                                             | Nicht neu verbinden – die Session wurde auf einer anderen Verbindung fortgesetzt                            |
+| Kein Close-Frame (Netzwerkfehler, `1006`)          | RESUME                                                                                                      |
+
+Hast du noch keine `sessionId` (das Schließen kam vor READY), gibt es nichts fortzusetzen – sende stattdessen
+IDENTIFY. Endet ein RESUME in INVALID_SESSION, sende IDENTIFY auf derselben Verbindung.
+
+## Mit Backoff neu verbinden {#reconnect-with-a-backoff}
+
+Verbinde dich mit exponentiellem Backoff neu (z. B. 1 s, 2 s, 4 s … bis zu ein paar Minuten) statt sofort – jeder
+sofortige neue Versuch nach einem Verbindungslimit wird wieder abgelehnt. Setze den Backoff zurück, sobald READY oder
+RESUMED ankommt. Halte den ersten Versuch aber kurz: Die Session wartet standardmäßig nur 2 Minuten, ein Backoff, der
+darüber hinausgewachsen ist, macht also aus jedem RESUME ein neues IDENTIFY.
+
+Zusammengesetzt sieht eine Reconnect-Schleife so aus:
+
+<CodeGroup dropdown>
+```js Reconnect-Schleife
+let sessionId = null, seq = 0, attempt = 0;
+
+function onClose(code) {
+    // erst korrigieren
+    const fatal = [4004, 4009, 4010, 4011, 4013];
+    if (fatal.includes(code)) return stop(code);
+    // die Session ist weg
+    if ([4003, 4006].includes(code)) sessionId = null;
+
+    const delay = Math.min(1000 * 2 ** attempt++, 60_000);
+    const now = [1012, 4012].includes(code);
+    setTimeout(connect, now ? 0 : delay);
+}
+
+function onHello() {
+    const auth = {clientId, clientSecret};
+    if (sessionId) {
+        // RESUME
+        send({op: 2, d: {...auth, sessionId, seq}});
+    } else {
+        // IDENTIFY
+        send({op: 1, d: auth});
+    }
+}
+
+function onReadyOrResumed(d) {
+    attempt = 0;
+    if (d.sessionId) sessionId = d.sessionId;
+}
+
+function onInvalidSession() {
+    sessionId = null;
+    seq = 0;
+    // erneut IDENTIFY auf derselben Verbindung
+    setTimeout(onHello, 1000 + Math.random() * 4000);
+}
+```
+
+```python Reconnect-Schleife
+import asyncio
+import random
+
+session_id, seq, attempt = None, 0, 0
+
+
+def on_close(code):
+    global session_id, attempt
+    # erst korrigieren
+    fatal = [4004, 4009, 4010, 4011, 4013]
+    if code in fatal:
+        return stop(code)
+    # die Session ist weg
+    if code in [4003, 4006]:
+        session_id = None
+
+    delay = min(2 ** attempt, 60)
+    attempt += 1
+    now = code in [1012, 4012]
+    loop = asyncio.get_running_loop()
+    loop.call_later(0 if now else delay, connect)
+
+
+def on_hello():
+    auth = {"clientId": client_id,
+            "clientSecret": client_secret}
+    if session_id:
+        # RESUME
+        d = {**auth, "sessionId": session_id, "seq": seq}
+        send({"op": 2, "d": d})
+    else:
+        # IDENTIFY
+        send({"op": 1, "d": auth})
+
+
+def on_ready_or_resumed(d):
+    global session_id, attempt
+    attempt = 0
+    if d.get("sessionId"):
+        session_id = d["sessionId"]
+
+
+def on_invalid_session():
+    global session_id, seq
+    session_id = None
+    seq = 0
+    # erneut IDENTIFY auf derselben Verbindung
+    loop = asyncio.get_running_loop()
+    loop.call_later(1 + random.random() * 4, on_hello)
+```
+</CodeGroup>
+
+`connect`, `send` und `stop` sind deine (in Python startet `connect` die Verbindung als Task); setze `seq`
+aus jedem Frame mit einem `s`. Der
+[Beispiel-Client](/de/eventsub-gateway/guides/example-client) hat eine vollständige Version.
+
+## Nach deinem eigenen Neustart fortsetzen {#resume-after-your-own-restart}
+
+Ein RESUME muss nicht aus demselben Prozess kommen. Schreib `sessionId` und das letzte `s` an eine Stelle, die einen
+Neustart deines Clients überlebt (eine Datei, deine Datenbank) – z. B. bei jedem Event oder beim Herunterfahren. Ein
+Deploy deines Clients, der kürzer dauert als der Resume-Timeout (standardmäßig 2 Minuten), setzt die Session dann fort
+und verliert nichts. Schließe die Verbindung beim Herunterfahren mit einem anderen Code als `1000`/`1001`, sonst endet
+die Session.
+
+<Warning>
+  Nur eine Verbindung hält eine Session: Läuft der alte Prozess noch, wenn der neue fortsetzt, wird der alte mit `4011`
+  geschlossen. Lass nicht zwei Prozesse dieselbe Session fortsetzen.
+</Warning>
+
+## Teste es {#test-it}
+
+Du musst nicht auf einen echten Ausfall warten:
+
+- **Verbindung kappen:** Schließe sie von deinem Client aus mit `4000` und prüfe, dass die nächste Verbindung RESUME
+  macht und `replayed` in RESUMED die verpassten Events zählt.
+- **Das Zeitfenster verpassen:** Bleib länger weg als der Resume-Timeout (standardmäßig 2 Minuten) – du solltest
+  INVALID_SESSION bekommen und erneut IDENTIFY senden.
+- **Selbst gehostet:** Starte das Gateway neu (`docker compose restart eventsub-gateway`) – dein Client bekommt
+  RECONNECT, dann `1012`, und macht RESUME, sobald das Gateway zurück ist.
+
+## Schnell genug lesen {#read-fast-enough}
+
+Der Server puffert Frames, die dein Client noch nicht gelesen hat. Ein Client, der zu weit zurückfällt, wird mit `4000`
+("Client too slow, RESUME") geschlossen, solange die Lücke noch in den Replay-Buffer passt – mach RESUME und du bekommst
+jedes verpasste Event. Siehe [zu langsames Lesen](/de/eventsub-gateway/reference/close-codes#reading-too-slowly).
+
+## Ein vollständiger Client {#a-complete-client}
+
+Der [Beispiel-Client](/de/eventsub-gateway/guides/example-client) macht all das: Heartbeats mit einer Prüfung auf ein
+fehlendes HEARTBEAT_ACK, automatisches RESUME (auch nach RECONNECT und einer Lücke in `s`), Neuverbinden mit Backoff und
+das App Access Token aus READY und RESUMED.

@@ -1,0 +1,99 @@
+---
+title: "READY"
+description: "READY und RESUMED: deine Session und alles über deine Anwendung."
+icon: "circle-check"
+---
+
+READY kommt als DISPATCH (op 3) direkt nach einem erfolgreichen [IDENTIFY](/de/eventsub-gateway/reference/identify).
+
+## READY (DISPATCH) {#ready-dispatch}
+
+```json
+{
+  "op": 3,
+  "t": "READY",
+  "s": null,
+  "d": {
+    "v": 1,
+    "sessionId": "2b6c3e64-…",
+    "application": {
+      "clientId": "…",
+      "botUserId": "123456789",
+      "subscriptionTypes": null,
+      "conduitId": "…",
+      "accessToken": "app access token"
+    },
+    "authorizedUserIds": ["111", "222"],
+    "events": null,
+    "shard": null
+  }
+}
+```
+
+| Feld                            | Beschreibung                                                                    |
+|---------------------------------|---------------------------------------------------------------------------------|
+| `v`                             | API-Version der Verbindung                                                      |
+| `sessionId`                     | Deine Session (eine UUID) – behalte sie für RESUME                              |
+| `application.clientId`          | Client-ID deiner Anwendung                                                      |
+| `application.botUserId`         | User-ID deines Bot-Kontos oder `null`                                           |
+| `application.subscriptionTypes` | Die für autorisierte Nutzer abonnierten Typen (EventSub-Typen, sortiert) oder `null` für alle |
+| `application.conduitId`         | Der EventSub-Conduit, den das Gateway für deine Anwendung verwaltet, oder `null` |
+| `application.accessToken`       | Ein gültiges App Access Token für deine eigenen Helix-Aufrufe (mit RESUMED erneuert, unten) |
+| `authorizedUserIds`             | Nutzer, die deine Anwendung bisher autorisiert haben – mit einem Shard nur seine eigenen |
+| `events`                        | Dein Event-Filter als Dispatch-Namen oder `null` für alle Events                |
+| `shard`                         | Dein Shard als `[id, count]` oder `null` für jeden Kanal                        |
+
+Speichere `sessionId` und das letzte empfangene `s` – du brauchst beides für
+[RESUME](/de/eventsub-gateway/reference/connection-lifecycle#resume-op-2).
+
+READY hat keine Sequenznummer (`s` ist `null`) und wird nie durch `events` gefiltert. Events, die die Session
+erreichen, während READY unterwegs ist, folgen direkt danach, beginnend mit `s` = 1.
+
+`application` teilen sich alle Sessions deiner Anwendung: `botUserId` und `subscriptionTypes` sind die zuletzt von
+irgendeinem Client gesendeten Werte (siehe [IDENTIFY und Filter](/de/eventsub-gateway/guides/identify-and-filters)).
+`events` und `shard` gehören nur zu dieser Session.
+
+`authorizedUserIds` ist eine Momentaufnahme: Nutzer, die deine Anwendung später autorisieren, kommen als
+`USER_AUTHORIZATION_GRANT` und [`USER_SUBSCRIBED`](/de/eventsub-gateway/reference/events#user_subscribed) an, Nutzer,
+die sie widerrufen, als `USER_AUTHORIZATION_REVOKE`.
+
+## RESUMED (DISPATCH) {#resumed-dispatch}
+
+Die Antwort auf ein erfolgreiches [RESUME](/de/eventsub-gateway/reference/connection-lifecycle#resume-op-2), gesendet,
+nachdem jedes verpasste Event nachgeliefert wurde.
+
+```json
+{
+  "op": 3,
+  "t": "RESUMED",
+  "s": null,
+  "d": {
+    "sessionId": "2b6c3e64-…",
+    "replayed": 3,
+    "accessToken": "app access token"
+  }
+}
+```
+
+| Feld          | Beschreibung                                                                                        |
+|---------------|-----------------------------------------------------------------------------------------------------|
+| `sessionId`   | Die fortgesetzte Session                                                                            |
+| `replayed`    | Wie viele verpasste Events vor RESUMED gesendet wurden                                              |
+| `accessToken` | Das aktuelle App Access Token – kann ein neues sein, nutze es statt dem aus READY (siehe unten)      |
+
+Wie READY hat RESUMED keine Sequenznummer und wird nie gefiltert. Dein letztes `s` bleibt gültig: Das nächste Event
+macht beim letzten nachgelieferten weiter.
+
+Das Gateway speichert dein Client Secret nie, also kann nur ein IDENTIFY oder RESUME das App Access Token erneuern.
+Einen Tag vor dem Ablauf sendet das Gateway deinen offenen Verbindungen
+[RECONNECT](/de/eventsub-gateway/reference/connection-lifecycle#reconnect-op-6) – das folgende RESUME erneuert das Token,
+und RESUMED trägt das neue.
+
+<Note>
+  **Rate Limit:** Mit `application.accessToken` teilst du dir Twitchs Request-Bucket deiner Client-ID mit dem Gateway
+  – 800 Punkte pro Minute für alle App Access Tokens der Client-ID zusammen, ein zweites App-Token bringt keine dazu.
+  Das Gateway teilt sich ein und wartet, wenn du den Bucket aufgebraucht hast, starke Nutzung verlangsamt also das
+  Abonnieren deiner Nutzer. Für viele eigene Aufrufe nutze User Access Tokens, wo der Endpunkt es erlaubt (Twitch
+  zählt sie pro Nutzer), oder senke auf einem selbst gehosteten Gateway `TWITCH_RATE_LIMIT_SHARE` – das hält einen
+  Teil des Buckets für dich frei (siehe [Twitchs Rate Limit](/de/eventsub-gateway/configuration/limits#twitchs-rate-limit)).
+</Note>

@@ -1,0 +1,152 @@
+---
+title: "Pelican Panel"
+description: "Das Gateway als Server im Pelican Panel betreiben."
+icon: "egg"
+---
+
+import SelfHostedOnly from "/snippets/de/eventsub-gateway/self-hosted-only.mdx";
+
+<SelfHostedOnly />
+
+Das Gateway kann als Server im [Pelican Panel](https://pelican.dev) laufen, mit dem Egg
+[`pelican/egg-eventsub-gateway.yaml`](https://github.com/twive-app/eventsub-gateway/blob/main/pelican/egg-eventsub-gateway.yaml).
+Es nutzt dasselbe Docker-Image wie mit Docker Compose (*Stable* = `latest`, *Beta* = `beta`, *Development* = `dev`,
+siehe [Image-Tags](/de/eventsub-gateway/operations/updating#image-tags)); das Panel kann das Egg selbst über seine
+Update-URL aktualisieren.
+
+<Steps>
+  <Step title="Das Egg importieren">
+    *Admin* → *Eggs* → *Import* → *URL*
+    `https://raw.githubusercontent.com/twive-app/eventsub-gateway/main/pelican/egg-eventsub-gateway.yaml` (oder
+    lade die Datei hoch).
+  </Step>
+
+  <Step title="Redis">
+    Das Egg enthält nur das Gateway. Betreibe ein Redis ≥ 7.2 **mit Persistenz** (AOF) – z. B. als eigenen Server mit
+    einem Redis-Egg oder außerhalb des Panels – und trag Host, Port, Passwort und Datenbank in die Variablen des
+    Servers ein. Das Gateway muss es aus seinem Container erreichen (mit einem Redis-Server im selben Panel: die IP
+    seiner Allocation, nicht `localhost`). Siehe [Redis](/de/eventsub-gateway/configuration/redis).
+  </Step>
+
+  <Step title="Zwei Allocations">
+    Die **primäre** Allocation ist der HTTP-Port (Webhook-Callback, `/twitch/subscriptions`, `GET /health` – das
+    Gateway liest ihn als `SERVER_PORT`). Füge eine **zweite** Allocation hinzu und trag ihren Port als
+    *WebSocket port* (`GATEWAY_PORT`) ein.
+  </Step>
+
+  <Step title="Webhook">
+    Setze *Webhook callback URL* und *Webhook secret*
+    ([Webhook-Secret](/de/eventsub-gateway/self-hosting/docker-compose#webhook-secret)).
+  </Step>
+
+  <Step title="Reverse Proxy und TLS">
+    Vor beiden Allocations wie unter [Reverse Proxy und TLS](/de/eventsub-gateway/self-hosting/reverse-proxy) – das
+    Panel veröffentlicht sie als einfaches HTTP/WS. Setze *Trusted proxies* auf die Adresse, von der sich dein Proxy
+    verbindet ([Client-Adressen](/de/eventsub-gateway/self-hosting/reverse-proxy#client-addresses-trusted_proxies)).
+  </Step>
+
+  <Step title="Den Server starten">
+    Die Konsole zeigt das Log; das Panel markiert den Server bei `Gateway is now running!` als laufend. *Stop* sendet
+    SIGTERM: Clients bekommen RECONNECT und machen nach dem nächsten Start RESUME.
+  </Step>
+</Steps>
+
+Optional: *Metrics token* schaltet `GET /metrics` auf der primären Allocation ein
+([Prometheus](/de/eventsub-gateway/operations/monitoring#prometheus)); *Log format* `json` ist für Log-Sammler – die
+Konsole des Panels liest sich mit `pretty` besser.
+
+Das Egg bietet auch jede andere Variable mit ihrem Standardwert an ([Variablen](/de/eventsub-gateway/configuration/variables))
+– außer denen, die das Panel festlegt: `SERVER_PORT` (die primäre Allocation), `SERVER_HOST`/`GATEWAY_HOST` (der
+Container lauscht auf allen Adressen), `TZ` (von Wings gesetzt) und die `…_FILE`-Varianten.
+
+| Variable im Panel                                                                         | Umgebungsvariable                                                                                                  |
+|-------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------|
+| *Webhook callback URL*, *Webhook secret*                                                  | `TWITCH_WEBHOOK_CALLBACK_URL` (muss mit `https://` beginnen), `TWITCH_WEBHOOK_SECRET`                              |
+| *WebSocket port*                                                                          | `GATEWAY_PORT`                                                                                                     |
+| *Redis host*, *port*, *username*, *password*, *database*, *key prefix*, *TLS*             | `REDIS_HOST`, `REDIS_PORT`, `REDIS_USERNAME`, `REDIS_PASSWORD`, `REDIS_DB`, `REDIS_KEY_PREFIX`, `REDIS_TLS`        |
+| *Trusted proxies*                                                                         | `TRUSTED_PROXIES`                                                                                                  |
+| *Heartbeat interval*, *Identify timeout*, *Resume timeout*, *Replay buffer size*, *Max payload size* | `GATEWAY_HEARTBEAT_INTERVAL`, `GATEWAY_IDENTIFY_TIMEOUT`, `GATEWAY_RESUME_TIMEOUT`, `GATEWAY_REPLAY_BUFFER_SIZE`, `GATEWAY_MAX_PAYLOAD_SIZE` |
+| *Rate limit: messages*, *Rate limit: window*                                              | `GATEWAY_RATE_LIMIT_MAX_MESSAGES`, `GATEWAY_RATE_LIMIT_WINDOW_MS`                                                  |
+| *Max connections*, *Max connections per address*, *IPv6 prefix length*                    | `GATEWAY_MAX_CONNECTIONS`, `GATEWAY_MAX_CONNECTIONS_PER_IP`, `GATEWAY_IPV6_PREFIX_LENGTH`                          |
+| *Auth failure limit*, *Auth failure window*                                               | `GATEWAY_AUTH_FAILURE_LIMIT`, `GATEWAY_AUTH_FAILURE_WINDOW_MS`                                                     |
+| *Inactive app days*, *App retention days*                                                 | `GATEWAY_INACTIVE_APP_DAYS`, `GATEWAY_APP_RETENTION_DAYS`                                                          |
+| *Twitch rate limit: reserve*, *Twitch rate limit: share*                                  | `TWITCH_RATE_LIMIT_RESERVE`, `TWITCH_RATE_LIMIT_SHARE`                                                             |
+| *Health push URL*, *Health push interval*, *Metrics token*                                | `HEALTH_PUSH_URL`, `HEALTH_PUSH_INTERVAL`, `METRICS_TOKEN`                                                         |
+| *Environment*, *Debug logs*, *Log format*                                                 | `ENVIRONMENT`, `LOG_DEBUG`, `LOG_FORMAT`                                                                           |
+
+Das Panel prüft die Werte beim Speichern, soweit seine Regeln reichen; das Gateway prüft alle beim Start – ein
+ungültiger Wert stoppt den Server mit einer Meldung, die ihn nennt (siehe
+[Fehler beim Start](/de/eventsub-gateway/configuration/variables#errors-on-startup)). Das Egg installiert nichts in das
+Verzeichnis des Servers: Alles steckt im Image, und der ganze Zustand liegt in Redis.
+
+<Warning>
+  Server-Nutzer mit Zugriff auf den Tab *Startup* sehen das Webhook-Secret, das Redis-Passwort und den Metrics-Token –
+  gib den Zugriff nur Leuten, denen du diese anvertraust.
+</Warning>
+
+## Mehrere Instanzen im Panel {#several-instances-in-the-panel}
+
+Ein Server im Panel ist immer ein Container, also sind [mehrere Instanzen](/de/eventsub-gateway/self-hosting/several-instances)
+mehrere Server aus diesem Egg – der Load Balancer ist dein Reverse Proxy außerhalb des Panels:
+
+<Steps>
+  <Step title="Die Server anlegen">
+    Leg sie aus dem Egg an, jeden mit seinen eigenen zwei Allocations. Trag bei allen dasselbe Redis (Host, Port,
+    Datenbank, *Redis key prefix*), dieselbe *Webhook callback URL* und dasselbe *Webhook secret* ein. Mit Redis-ACLs
+    braucht der Redis-Nutzer außerdem `+@pubsub` und die Kanäle `&instance:*` (mit einem Key-Präfix
+    `&<prefix>:instance:*`, siehe [Redis](/de/eventsub-gateway/configuration/redis)).
+  </Step>
+
+  <Step title="Jede Allocation hinter deinen Reverse Proxy stellen">
+    Ein Upstream pro Port, der neue WebSocket an den Server mit den wenigsten Verbindungen.
+
+    <CodeGroup>
+    ```caddyfile Caddy
+    api.example.com {
+        reverse_proxy 10.0.0.5:3000 10.0.0.5:3002 {
+            lb_policy least_conn
+            lb_try_duration 5s
+        }
+    }
+
+    gateway.example.com {
+        reverse_proxy 10.0.0.5:3001 10.0.0.5:3003 {
+            lb_policy least_conn
+            lb_try_duration 5s
+        }
+    }
+    ```
+
+    ```nginx Nginx
+    upstream eventsub_api {
+        least_conn;
+        server 10.0.0.5:3000;
+        server 10.0.0.5:3002;
+    }
+
+    upstream eventsub_gateway {
+        least_conn;
+        server 10.0.0.5:3001;
+        server 10.0.0.5:3003;
+    }
+    ```
+    </CodeGroup>
+
+    Nginx: ein `upstream` pro Port mit `least_conn`, die `server`-Blöcke wie unter
+    [Reverse Proxy und TLS](/de/eventsub-gateway/self-hosting/reverse-proxy#nginx) mit
+    `proxy_pass http://eventsub_gateway;` (und `http://eventsub_api;` für den HTTP-Port).
+
+    Einen neuen Server musst du dort von Hand eintragen – der Proxy findet die Server des Panels nicht von selbst.
+  </Step>
+
+  <Step title="Trusted proxies">
+    *Trusted proxies* jedes Servers: die Adresse, von der sich dein Proxy verbindet, wie bei einem einzelnen Server.
+  </Step>
+</Steps>
+
+Jeder Server behält seine eigenen Ports, also überwache jeden für sich: `GET /health` und `GET /metrics` auf seiner
+primären Allocation und eine eigene *Health push URL* pro Server – dann fällt eine gestoppte Instanz sofort auf. Zum
+Aktualisieren startest du die Server nacheinander neu; ihre Clients machen in der Zeit RESUME auf den anderen. Ein
+Server, der direkt nach dem Start mit `Another gateway version runs on this Redis database` stoppt, betreibt eine
+Version mit einem anderen Cluster-Protokoll: Stoppe zuerst alle anderen (siehe
+[Aktualisieren](/de/eventsub-gateway/operations/updating)).

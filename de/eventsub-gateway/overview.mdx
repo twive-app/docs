@@ -1,0 +1,96 @@
+---
+title: "EventSub Gateway"
+sidebarTitle: "Überblick"
+description: "Das gesamte Twitch EventSub über eine einzige WebSocket-Verbindung."
+icon: "circle-info"
+---
+
+Das EventSub Gateway liefert Twitch-EventSub-Events über einen einzigen WebSocket an deine App. Das Gateway empfängt
+die Webhooks von Twitch und kümmert sich um den Conduit und die Subscriptions – deine App braucht keinen eigenen
+öffentlichen Endpunkt und keine Buchführung über Subscriptions.
+
+<img src="/images/diagrams/de/gateway-flow.svg" alt="Twitch EventSub schickt Webhooks an das EventSub Gateway, das die Events über einen WebSocket an deine App weiterleitet" />
+
+<Warning>
+  **In Arbeit.** Das Gateway ist durch Unit-, Flow- und Integrationstests abgedeckt, wurde aber noch nicht im großen
+  Maßstab in Produktion getestet – viele Apps, viele Nutzer, hohes Event-Aufkommen. Protokoll und Konfiguration können
+  sich vor einem stabilen `v1.0.0` noch ändern. Bitte [eröffne ein Issue](https://github.com/twive-app/eventsub-gateway/issues/new/choose),
+  wenn etwas nicht funktioniert.
+</Warning>
+
+Du kannst dich mit der Cloud unter `wss://gateway.twive.app/?v=1` verbinden oder ein eigenes Gateway betreiben – siehe
+[Cloud oder selbst gehostet](/de/eventsub-gateway/cloud-or-self-hosted).
+
+## So funktioniert es {#how-it-works}
+
+1. Du verbindest dich und sendest **IDENTIFY** mit Client-ID und Secret deiner Twitch-Anwendung.
+2. Das Gateway legt einen EventSub-[Conduit](https://dev.twitch.tv/docs/eventsub/handling-conduit-events/) für deine
+   Anwendung an, abonniert `user.authorization.grant`/`revoke` und richtet den Conduit auf seinen eigenen Webhook aus.
+3. Sobald ein Nutzer deine Anwendung autorisiert, abonniert das Gateway jedes Event, das die gewährten Scopes erlauben
+   – oder nur deine `subscriptionTypes` – und sendet dann `USER_SUBSCRIBED`; ab da kommen die Events des Nutzers an.
+4. Jede EventSub-Benachrichtigung geht als **DISPATCH** an alle Sessions deiner Anwendung.
+5. Solange ein Client verbunden ist, prüft das Gateway den Conduit alle 5 Minuten: Einen Shard, den Twitch nach
+   Zustellfehlern deaktiviert hat, aktiviert es wieder, einen von Twitch gelöschten Conduit ersetzt es und legt jede
+   Subscription neu an. Events dazwischen gehen verloren, und `application.conduitId` aus READY ist nach einem Ersatz
+   veraltet.
+
+Ist eine Weile kein Client deiner Anwendung verbunden (standardmäßig 30 Tage), löscht das Gateway ihren Conduit und
+Twitch sendet keine Events mehr. Dein nächstes IDENTIFY richtet alles wieder ein – nur Nutzer, die deine Anwendung in
+der Zwischenzeit autorisiert haben, müssen sie erneut autorisieren. Nach längerer Zeit (standardmäßig 180 Tage) vergisst
+das Gateway deine Anwendung vollständig, und alle Nutzer müssen sie erneut autorisieren (siehe
+[inaktive Apps](/de/eventsub-gateway/configuration/limits#inactive-apps)).
+
+## Cloud oder selbst gehostet {#cloud-or-self-hosted}
+
+Das Gateway läuft als **Cloud** unter `gateway.twive.app` oder **selbst gehostet** auf deinem eigenen Server – dieselbe
+Software und dasselbe Protokoll, nur die URL ändert sich. Was sich unterscheidet, was dir jede Variante bringt und
+welche zu dir passt: [Cloud oder selbst gehostet](/de/eventsub-gateway/cloud-or-self-hosted).
+
+Werte, die diese Seiten als **standardmäßig** angeben – Timeouts, Buffer-Größen, Limits –, sind die Standardwerte eines
+selbst gehosteten Gateways; die der Cloud sind noch nicht veröffentlicht (siehe
+[was gleich bleibt](/de/eventsub-gateway/cloud-or-self-hosted#what-stays-the-same)).
+
+## Dein Client Secret {#your-client-secret}
+
+IDENTIFY und RESUME tragen beide Client-ID und Secret deiner Twitch-Anwendung – in der Cloud wie auf deinem eigenen
+Gateway. Das Client Secret dient nur dazu, ein App Access Token zu holen; das Gateway speichert einen Hash, nie das
+Secret. Secrets und Tokens erscheinen nie in Logs, und wiederholt falsche Zugangsdaten sperren die Adresse für eine
+Weile (siehe [Verbindungslimits](/de/eventsub-gateway/configuration/limits#connection-limits)).
+
+Weil das Secret nie gespeichert wird, kann nur ein IDENTIFY oder RESUME das App Access Token erneuern – das Gateway
+bittet deinen Client einen Tag vor Ablauf des Tokens, sich neu zu verbinden (siehe
+[RECONNECT](/de/eventsub-gateway/reference/connection-lifecycle#reconnect-op-6)).
+
+## Eine App verbinden {#connect-an-app}
+
+Für App-Entwickler in Kürze:
+
+1. Verbinde dich mit `wss://gateway.twive.app/?v=1` und sende IDENTIFY mit Client-ID und Secret deiner Twitch-App,
+   optional `botUserId` (nötig für Chat-Events über `channel:bot`), `subscriptionTypes` (nur diese Typen werden für
+   deine Nutzer abonniert) und einen `events`-Filter (nur diese erreichen diese Session).
+2. Nutzer autorisieren deine App wie gewohnt per OAuth mit den Scopes, die du brauchst. Das Gateway empfängt das
+   `user.authorization.grant` und abonniert jedes Event, das diese Scopes erlauben (oder deine `subscriptionTypes`) –
+   sonst ist nichts zu tun.
+3. Events kommen als DISPATCH an; nach einem Verbindungsabbruch liefert RESUME nach, was verpasst wurde.
+
+<Note>
+  Das Gateway erfährt von Nutzern nur über `user.authorization.grant`: Nutzer, die deine App **vor** ihrer ersten
+  Verbindung mit dem Gateway autorisiert haben, müssen sie erneut autorisieren.
+</Note>
+
+Der [Schnellstart](/de/eventsub-gateway/quickstart) führt durch die erste Verbindung, die Anleitungen erklären das
+Protokoll mit Beispielen, und die [Referenz](/de/eventsub-gateway/reference/payloads-and-opcodes) listet jedes Feld.
+
+## Nächste Schritte {#next-steps}
+
+<Columns cols={3}>
+  <Card title="Anleitungen" icon="book-open" href="/de/eventsub-gateway/guides/identify-and-filters">
+    IDENTIFY und Filter, Sharding, Sessions und Resume, andere Kanäle abonnieren.
+  </Card>
+  <Card title="Referenz" icon="code" href="/de/eventsub-gateway/reference/payloads-and-opcodes">
+    Payloads, Opcodes, READY, Events, Close Codes und die HTTP-API.
+  </Card>
+  <Card title="Selbst hosten" icon="server" href="/de/eventsub-gateway/self-hosting/requirements">
+    Betreibe dein eigenes Gateway mit Docker, ohne Docker oder im Pelican Panel.
+  </Card>
+</Columns>

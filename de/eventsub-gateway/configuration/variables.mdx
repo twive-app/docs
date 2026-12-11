@@ -1,0 +1,192 @@
+---
+title: "Variablen"
+description: "Jede Umgebungsvariable des EventSub Gateways – Formate, Wertebereiche und die Fehler beim Start."
+icon: "sliders"
+---
+
+import SelfHostedOnly from "/snippets/de/eventsub-gateway/self-hosted-only.mdx";
+
+<SelfHostedOnly />
+
+Das Gateway wird über Umgebungsvariablen konfiguriert.
+[`.env.example`](https://github.com/twive-app/eventsub-gateway/blob/main/.env.example) listet alle mit Kommentaren –
+kopiere sie nach `.env`.
+
+- **Wo `.env` gelesen wird:** Bun lädt sie automatisch aus dem Arbeitsverzeichnis (`bun run dev`); `compose.yml` gibt
+  sie an den Container weiter; die [systemd-Unit](/de/eventsub-gateway/self-hosting/without-docker) liest sie als
+  `EnvironmentFile`.
+- **Einmal gelesen:** Das Gateway liest die Variablen beim Start. Eine Änderung wirkt nach einem Neustart (mit
+  `compose.yml`: `docker compose up -d --force-recreate eventsub-gateway`).
+- **Leere Werte** gelten als nicht gesetzt, es gilt also der Standardwert.
+
+## Wertformate {#value-formats}
+
+| Variablen                                | Format    | Erlaubte Werte                                                                |
+|------------------------------------------|-----------|-------------------------------------------------------------------------------|
+| Ports, Timeouts, Größen, Limits, Tage    | Ganzzahl  | ganze Zahlen – `2.5` wird abgelehnt                                           |
+| `TWITCH_RATE_LIMIT_SHARE`                | Dezimal   | z. B. `0.75`                                                                  |
+| `REDIS_TLS`, `LOG_DEBUG`                 | Schalter  | `true`/`false`, `1`/`0`, `yes`/`no`, `on`/`off`                               |
+| `TRUSTED_PROXIES`                        | Liste     | durch Kommas getrennt – Leerzeichen um Einträge und leere Einträge werden ignoriert |
+| alles andere                             | Text      | wie angegeben                                                                 |
+
+## Secrets aus Dateien {#secrets-from-files}
+
+Statt `TWITCH_WEBHOOK_SECRET`, `REDIS_PASSWORD`, `HEALTH_PUSH_URL` oder `METRICS_TOKEN` kannst du `<NAME>_FILE` auf den
+Pfad einer Datei setzen, die den Wert enthält – z. B. ein Docker Secret unter `/run/secrets/`. Das Gateway liest die
+Datei beim Start und entfernt Leerzeichen und Zeilenumbrüche um den Wert.
+In den Tabellen unten markiert `[_FILE]` diese vier.
+
+| Problem                                 | Meldung                                                           |
+|-----------------------------------------|-------------------------------------------------------------------|
+| `<NAME>` und `<NAME>_FILE` gesetzt      | `<NAME> and <NAME>_FILE are both set, use only one of them`       |
+| Die Datei lässt sich nicht lesen        | `<NAME>_FILE: cannot read <path> (<reason>)`                      |
+
+Fehlermeldungen enthalten nie den Wert dieser vier Variablen, egal ob er aus einer Datei kommt oder nicht.
+
+## Fehler beim Start {#errors-on-startup}
+
+Ein fehlender oder ungültiger Wert stoppt das Gateway beim Start (Exit-Code 1). Die Meldung nennt alle betroffenen
+Variablen auf einmal, ein Neustart zeigt also alle Probleme. Sie kommt in zwei Schritten:
+
+1. **Lesen der Variablen:** fehlende Pflichtvariablen und Werte, die nicht ihrem [Format](#value-formats) entsprechen.
+   Die Meldung beginnt mit `Invalid environment variables –`, z. B.
+   ```log Log wrap
+   Invalid environment variables – missing required variables: TWITCH_WEBHOOK_CALLBACK_URL, TWITCH_WEBHOOK_SECRET (or TWITCH_WEBHOOK_SECRET_FILE)
+   ```
+   Ein Wert im falschen Format wird mit dem angegebenen Wert gezeigt – `GATEWAY_PORT: … (got "abc")` – außer bei den
+   [Secrets](#secrets-from-files).
+2. **Prüfen der Werte:** Wertebereiche und Regeln zwischen Variablen. Die Meldung beginnt mit
+   `The configuration is invalid –` und listet `<VARIABLE>: <problem>` für jede.
+
+Die Regeln mit einer eigenen Meldung:
+
+- `TRUSTED_PROXIES`: `invalid IP address or CIDR "<entry>"`
+- `REDIS_KEY_PREFIX`: `only letters, digits, "_", ".", "-" and ":" between parts (e.g. twive or twive:prod)`
+- `GATEWAY_APP_RETENTION_DAYS`: `must be 0 or at least GATEWAY_INACTIVE_APP_DAYS`
+- `HEALTH_PUSH_URL`: `must be an http:// or https:// URL`
+- `METRICS_TOKEN`: `must have at least 16 characters`
+- `LOG_FORMAT`: `must be pretty or json`
+- `TWITCH_RATE_LIMIT_SHARE`: `must be greater than 0 and at most 1`
+- `TWITCH_RATE_LIMIT_RESERVE`: `must be smaller than the gateway's part of Twitch's bucket (800 × TWITCH_RATE_LIMIT_SHARE)`
+
+Jeder andere Wertebereich (z. B. ein Port über `65535`) wird mit der Variablen und der verletzten Grenze gemeldet.
+
+## Mit `compose.yml` {#with-compose-yml}
+
+`compose.yml` gibt `.env` an das Gateway weiter, setzt aber einige Variablen selbst:
+
+- **Der Block `gateway`** oben in `compose.yml` überschreibt `.env`: `ENVIRONMENT`, `TZ` und `LOG_DEBUG` werden dort
+  gesetzt – ändere sie in `compose.yml`, ein Wert in `.env` hat keine Wirkung. Kommentiere andere Einträge dort nur
+  ein, wenn du sie wirklich willst; ein leerer Wert gilt als nicht gesetzt und würde den aus `.env` verdecken.
+- **Redis** funktioniert umgekehrt: `REDIS_HOST`, `REDIS_PORT` und `REDIS_DB` aus `.env` gewinnen, `compose.yml` trägt
+  nur das mitgelieferte Redis ein, wenn sie leer sind (siehe
+  [Docker Compose](/de/eventsub-gateway/self-hosting/docker-compose#redis)).
+- **Im Container fest:** `SERVER_HOST`, `SERVER_PORT`, `GATEWAY_HOST`, `GATEWAY_PORT` (`0.0.0.0`, `3000`, `3001` – die
+  `Caddyfile` leitet an sie weiter) und `TRUSTED_PROXIES` (die Docker-Netze des Load Balancers). `SERVER_PORT` und
+  `GATEWAY_PORT` in `.env` wählen stattdessen die Ports auf dem Host.
+
+## Pflicht {#required}
+
+Diese haben keinen Standardwert – ohne sie startet das Gateway nicht.
+
+| Variable                           | Standard | Beschreibung                                                                                                                                                                                 |
+|------------------------------------|----------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `TWITCH_WEBHOOK_CALLBACK_URL`      | –        | Öffentliche HTTPS-URL von `POST /twitch/webhook/callback` – Twitch ruft nur HTTPS auf Port 443 auf. Das Gateway hängt für jede App `?client_id=<client id>` an, damit jedes Event seiner App zugeordnet werden kann |
+| `TWITCH_WEBHOOK_SECRET[_FILE]`     | –        | HMAC-Secret, mit dem Twitch jeden Webhook signiert (10–100 Zeichen) – siehe [Webhook-Secret](/de/eventsub-gateway/self-hosting/docker-compose#webhook-secret)                                 |
+
+## Allgemein {#general}
+
+| Variable      | Standard                   | Beschreibung                                         |
+|---------------|----------------------------|------------------------------------------------------|
+| `ENVIRONMENT` | `prod`                     | Name der Umgebung, beim Start angezeigt              |
+| `TZ`          | System (`UTC` in Docker)   | Zeitzone der Log-Zeitstempel, z. B. `Europe/Berlin`  |
+
+## Redis-Verbindung {#redis-connection}
+
+Anforderungen, Verbindungsverhalten und Aufbau der Keys: [Redis](/de/eventsub-gateway/configuration/redis).
+
+| Variable                    | Standard    | Beschreibung                                                                                                                                                                      |
+|-----------------------------|-------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `REDIS_HOST`                | `localhost` | Redis-Host                                                                                                                                                                        |
+| `REDIS_PORT`                | `6379`      | Redis-Port (1–65535)                                                                                                                                                              |
+| `REDIS_USERNAME`            | –           | Redis-ACL-Nutzer                                                                                                                                                                  |
+| `REDIS_PASSWORD[_FILE]`     | –           | Redis-Passwort – beliebige Zeichen, das Gateway kodiert es für die Verbindungs-URL                                                                                                |
+| `REDIS_DB`                  | `0`         | Datenbanknummer (≥ 0)                                                                                                                                                             |
+| `REDIS_TLS`                 | `false`     | `true`: mit TLS verbinden (`rediss://`), z. B. zu einem gehosteten Redis – das Zertifikat wird gegen die CA-Zertifikate des Systems geprüft                                       |
+| `REDIS_KEY_PREFIX`          | –           | Präfix jedes Keys, z. B. `twive` oder `twive:prod` (bis zu 64 Zeichen: Buchstaben, Ziffern, `_`, `.`, `-`; `:` zwischen Teilen) – für eine Redis-Datenbank, die mit anderen Anwendungen geteilt wird |
+
+## HTTP-Server {#http-server}
+
+Webhook-Callback, `/twitch/subscriptions`, `/health` und `/metrics`. Mit `compose.yml` siehe [oben](#with-compose-yml).
+
+| Variable          | Standard  | Beschreibung                                                                                                                                                                                   |
+|-------------------|-----------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `SERVER_HOST`     | `0.0.0.0` | Bind-Adresse des HTTP-Servers (und des Gateways, siehe unten)                                                                                                                                  |
+| `SERVER_PORT`     | `3000`    | HTTP-Port (1–65535): Webhook-Callback, `/twitch/subscriptions`, `/health`, `/metrics`                                                                                                          |
+| `TRUSTED_PROXIES` | keine     | Reverse Proxys, deren `X-Forwarded-For` vertraut wird: IPs und CIDRs, durch Kommas getrennt (z. B. `127.0.0.1,::1`, `172.16.0.0/12`) – siehe [Client-Adressen](/de/eventsub-gateway/self-hosting/reverse-proxy#client-addresses-trusted_proxies) |
+
+## WebSocket-Gateway {#websocket-gateway}
+
+| Variable                     | Standard      | Beschreibung                                                                                                                            |
+|------------------------------|---------------|-----------------------------------------------------------------------------------------------------------------------------------------|
+| `GATEWAY_HOST`               | `SERVER_HOST` | Bind-Adresse des WebSocket-Gateways                                                                                                     |
+| `GATEWAY_PORT`               | `3001`        | Port des WebSocket-Gateways (1–65535) – stell ihn hinter deine Domain / deinen Reverse Proxy (z. B. `wss://gateway.example.com`)        |
+| `GATEWAY_HEARTBEAT_INTERVAL` | `41250`       | Heartbeat-Intervall in ms (≥ 5000) – in HELLO an Clients gesendet; ein Client wird nach 1,5 × diesem Wert ohne HEARTBEAT mit `4008` geschlossen |
+| `GATEWAY_IDENTIFY_TIMEOUT`   | `30000`       | Zeit für IDENTIFY/RESUME nach dem Verbinden in ms (≥ 1000), sonst `4003`                                                                |
+| `GATEWAY_RESUME_TIMEOUT`     | `120000`      | Wie lange eine getrennte Session fortsetzbar bleibt, in ms (≥ 0, 0 = nie)                                                               |
+| `GATEWAY_REPLAY_BUFFER_SIZE` | `500`         | Events pro Session für RESUME (≥ 0) – ein Client, der um mehr als die Hälfte davon zurückfällt, wird mit `4000` ("Client too slow") geschlossen |
+| `GATEWAY_MAX_PAYLOAD_SIZE`   | `4096`        | Maximale Größe einer Client-Nachricht in Bytes (≥ 512)                                                                                  |
+
+Die Werte, die deine Clients sehen: [HELLO](/de/eventsub-gateway/reference/connection-lifecycle) und
+[Close Codes](/de/eventsub-gateway/reference/close-codes).
+
+## Limits {#limits}
+
+Erklärt unter [Verbindungslimits](/de/eventsub-gateway/configuration/limits#connection-limits).
+
+| Variable                          | Standard | Beschreibung                                                                                                                            |
+|-----------------------------------|----------|-----------------------------------------------------------------------------------------------------------------------------------------|
+| `GATEWAY_RATE_LIMIT_MAX_MESSAGES` | `120`    | Maximale Client-Nachrichten pro Zeitfenster (≥ 1)                                                                                       |
+| `GATEWAY_RATE_LIMIT_WINDOW_MS`    | `60000`  | Zeitfenster des Rate Limits in ms (≥ 1000)                                                                                              |
+| `GATEWAY_MAX_CONNECTIONS`         | `0`      | Maximale Verbindungen dieser Instanz insgesamt (0 = unbegrenzt) – schützt den Prozess                                                   |
+| `GATEWAY_MAX_CONNECTIONS_PER_IP`  | `100`    | Maximale gleichzeitige Verbindungen pro Client-Adresse, über alle Instanzen zusammen (0 = unbegrenzt)                                   |
+| `GATEWAY_IPV6_PREFIX_LENGTH`      | `64`     | Die Limits pro Adresse zählen IPv6-Clients pro Präfix dieser Länge (32–128, `128` = jede Adresse für sich); IPv4 immer pro Adresse      |
+| `GATEWAY_AUTH_FAILURE_LIMIT`      | `10`     | Fehlgeschlagene IDENTIFY/RESUME pro Client-Adresse und Zeitfenster über alle Instanzen zusammen; danach `4007` bis zum Ende des Fensters (0 = aus) |
+| `GATEWAY_AUTH_FAILURE_WINDOW_MS`  | `600000` | Zeitfenster von `GATEWAY_AUTH_FAILURE_LIMIT` in ms (≥ 1000)                                                                             |
+
+## Inaktive Apps {#inactive-apps}
+
+Erklärt unter [inaktive Apps](/de/eventsub-gateway/configuration/limits#inactive-apps).
+
+| Variable                     | Standard | Beschreibung                                                                                                                                                                                |
+|------------------------------|----------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `GATEWAY_INACTIVE_APP_DAYS`  | `30`     | Tage ohne verbundenen Client, nach denen der Conduit einer App und mit ihm all ihre Subscriptions gelöscht werden – das nächste IDENTIFY richtet alles wieder ein (0 = nie)              |
+| `GATEWAY_APP_RETENTION_DAYS` | `180`    | Tage ohne verbundenen Client, nach denen eine App vollständig aus Redis entfernt wird, autorisierte Nutzer eingeschlossen (0 = nie; sonst ≥ `GATEWAY_INACTIVE_APP_DAYS`, außer diese ist `0`) |
+
+## Twitch-Rate-Limit {#twitch-rate-limit}
+
+Erklärt unter [Twitchs Rate Limit](/de/eventsub-gateway/configuration/limits#twitchs-rate-limit).
+
+| Variable                    | Standard | Beschreibung                                                                                                                                 |
+|-----------------------------|----------|----------------------------------------------------------------------------------------------------------------------------------------------|
+| `TWITCH_RATE_LIMIT_RESERVE` | `100`    | Punkte im Request-Bucket jeder App, die Hintergrundarbeit für IDENTIFY, RESUME und `/twitch/subscriptions` übrig lässt (≥ 0, &lt; 800 × Anteil) |
+| `TWITCH_RATE_LIMIT_SHARE`   | `1`      | Anteil des Buckets, den das Gateway überhaupt nutzt (> 0, ≤ 1) – `0.75` lässt 200 der 800 Punkte pro Minute für die Aufrufe des Entwicklers |
+
+Mit einem Anteil von `0.5` ist der Teil des Gateways 400 Punkte, die Reserve muss also unter 400 bleiben.
+
+## Überwachung {#monitoring}
+
+Erklärt unter [Überwachung](/de/eventsub-gateway/operations/monitoring).
+
+| Variable                     | Standard | Beschreibung                                                                                     |
+|------------------------------|----------|--------------------------------------------------------------------------------------------------|
+| `HEALTH_PUSH_URL[_FILE]`     | –        | Push-Monitor-URL, die das Gateway aufruft, solange es gesund ist (`http`/`https`); leer = aus     |
+| `HEALTH_PUSH_INTERVAL`       | `60`     | Intervall des Health-Pushs in Sekunden (≥ 10)                                                    |
+| `METRICS_TOKEN[_FILE]`       | –        | Bearer-Token von `GET /metrics` (Prometheus, mindestens 16 Zeichen); leer = der Endpunkt ist aus |
+
+## Logging {#logging}
+
+| Variable     | Standard | Beschreibung                                                                                                                        |
+|--------------|----------|-------------------------------------------------------------------------------------------------------------------------------------|
+| `LOG_DEBUG`  | `false`  | Debug-Logs, z. B. jede HTTP-Anfrage mit der Client-Adresse – mit `compose.yml` in `compose.yml` setzen, nicht in `.env`             |
+| `LOG_FORMAT` | `pretty` | `pretty`: eine farbige Zeile pro Ereignis; `json`: ein JSON-Objekt pro Zeile (Zeit in UTC), für Log-Sammler wie Loki oder Elasticsearch |

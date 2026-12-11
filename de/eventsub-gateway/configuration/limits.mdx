@@ -1,0 +1,113 @@
+---
+title: "Limits"
+description: "Verbindungslimits, Twitchs Rate Limit und das Aufräumen inaktiver Apps."
+icon: "gauge-high"
+---
+
+import SelfHostedOnly from "/snippets/de/eventsub-gateway/self-hosted-only.mdx";
+
+<SelfHostedOnly />
+
+Die Variablen dieser Seite stehen unter [Variablen](/de/eventsub-gateway/configuration/variables#limits).
+
+## Verbindungslimits {#connection-limits}
+
+Das Gateway schützt sich – und Twitch, das die IP des Servers für **jede** App drosselt, wenn es zu viele
+Token-Anfragen bekommt – mit Limits pro Client-Adresse:
+
+- **`GATEWAY_MAX_CONNECTIONS_PER_IP`** (Standard `100`) gleichzeitige Verbindungen; weitere werden mit `4007`
+  geschlossen. Erhöhe es, wenn viele Clients hinter einer Adresse laufen – z. B. ein Bot mit vielen Shards auf einem
+  Server oder mehrere Apps hinter einem NAT. `GATEWAY_MAX_CONNECTIONS` (Standard unbegrenzt) begrenzt alle Verbindungen
+  des Gateway-Prozesses zusammen.
+- **`GATEWAY_AUTH_FAILURE_LIMIT`** (Standard `10`) fehlgeschlagene IDENTIFY/RESUME (falsches Client Secret, unbekannte
+  `botUserId`) innerhalb von `GATEWAY_AUTH_FAILURE_WINDOW_MS` (Standard 10 Minuten). Danach wird jede Verbindung von
+  der Adresse mit `4007` geschlossen, bis das Fenster endet; das Log zeigt eine Warnung pro Adresse und Fenster. Ein
+  Secret, das Twitch abgelehnt hat, wird außerdem 60 Sekunden lang abgewiesen, ohne Twitch erneut zu fragen.
+
+IPv4 zählt pro Adresse, IPv6 pro /64 – ein Host besitzt meist ein ganzes /64 und könnte sonst für jeden Versuch eine
+neue Adresse nehmen. Ändere `GATEWAY_IPV6_PREFIX_LENGTH`, wenn sich deine Clients ein /64 teilen, aber verschiedene
+Hosts sind (z. B. mehrere Apps in einem IPv6-Netz: ein längeres Präfix wie `128` zählt jede Adresse für sich), oder
+wenn Angreifer größere Netze bekommen (ein kürzeres Präfix wie `56` oder `48`).
+
+<Warning>
+  Ohne korrektes [`TRUSTED_PROXIES`](/de/eventsub-gateway/self-hosting/reverse-proxy#client-addresses-trusted_proxies)
+  zählen alle Clients hinter deinem Proxy als eine Adresse, eine einzige falsch konfigurierte App könnte also jede
+  andere aussperren.
+</Warning>
+
+<Tabs>
+  <Tab title="Eine Instanz">
+    Die Limits oben zählen auf dieser einen Instanz.
+  </Tab>
+  <Tab title="Mehrere Instanzen">
+    Die Limits pro Adresse (`GATEWAY_MAX_CONNECTIONS_PER_IP`, `GATEWAY_AUTH_FAILURE_LIMIT`) zählen über alle Instanzen
+    zusammen, in Redis – solange Redis nicht erreichbar ist, zählt jede Instanz für sich. `GATEWAY_MAX_CONNECTIONS`
+    schützt den Prozess und bleibt pro Instanz.
+  </Tab>
+</Tabs>
+
+Was ein Client sieht, wenn er an ein Limit stößt: [Close Codes](/de/eventsub-gateway/reference/close-codes#connection-limits).
+
+## Twitchs Rate Limit {#twitchs-rate-limit}
+
+Twitch gibt jeder App einen Bucket von **800 Punkten** für Helix-Aufrufe mit ihrem App Access Token, gleichmäßig über
+eine Minute aufgefüllt – etwa ein Punkt alle 75 ms; ein Aufruf kostet 1 Punkt. Der Bucket gehört zur Client-ID, also
+nehmen jede Gateway-Instanz **und der Entwickler** aus demselben: READY gibt der App dasselbe Token für ihre eigenen
+Helix-Aufrufe. Ein leerer Bucket antwortet mit `429`, bis er sich auffüllt.
+
+<img src="/images/diagrams/de/rate-limit.svg" alt="Twitchs Request-Bucket einer App: 800 Punkte pro Minute; mit TWITCH_RATE_LIMIT_SHARE 0.75 nutzt das Gateway 600 davon, Hintergrundarbeit stoppt bei der Reserve von 100 Punkten für IDENTIFY, RESUME und /twitch/subscriptions, und 200 Punkte bleiben frei für deine eigenen Aufrufe" />
+
+Das Gateway teilt sich ein, statt hineinzulaufen:
+
+- **Ein Bucket pro App in Redis**, gezählt nach der Uhr von Redis und von jeder Instanz geteilt. Vor jedem
+  Helix-Aufruf nimmt das Gateway die Punkte – oder wartet, bis genug da sind. Nach jeder Antwort senkt es den Bucket
+  auf Twitchs `Ratelimit-Remaining`, sodass die eigenen Aufrufe des Entwicklers mitzählen, und übernimmt ein anderes
+  `Ratelimit-Limit`, falls Twitch eins meldet. Solange Redis nicht erreichbar ist, zählt jede Instanz mit einem eigenen
+  Bucket.
+- **Zwei Prioritäten.** *Interaktiv* ist das, worauf jemand wartet: IDENTIFY und RESUME (Bot-Prüfung, Conduit,
+  Autorisierungs-Subscriptions) und `/twitch/subscriptions`. *Hintergrund* ist alles andere: einen Nutzer bei einem
+  Grant abonnieren, Resyncs, das Wiederherstellen der Nutzer und öffentlichen Subscriptions auf einem neuen Conduit,
+  der Abgleich nach einer Änderung von Bot oder `subscriptionTypes`, die Conduit-Prüfung, die Limit-Prüfung und das
+  Aufräumen. Hintergrundarbeit stoppt bei **`TWITCH_RATE_LIMIT_RESERVE`** Punkten (Standard `100`) – der Rest bleibt
+  für interaktive Aufrufe, ein IDENTIFY kommt also durch, während Tausende Nutzer abonniert werden.
+- **Warten statt Scheitern.** Hintergrundarbeit wartet so lange wie nötig – das Rate Limit verursacht nie ein
+  `SUBSCRIPTION_FAILED`. Ein `429`, das trotzdem kommt (z. B. weil der Entwickler den Bucket aufgebraucht hat), wird
+  ebenfalls abgewartet; ein interaktiver Aufruf gibt nach 3 Versuchen auf – der Client bekommt `INVALID_SESSION` "try
+  again later". Beim Herunterfahren endet jedes Warten sofort.
+- **`TWITCH_RATE_LIMIT_SHARE`** (Standard `1`) ist der Teil des Buckets, den das Gateway überhaupt nutzt: `0.75` macht
+  seinen Bucket 600 Punkte groß, aufgefüllt mit 600 pro Minute, und lässt die anderen 200 für die eigenen Aufrufe des
+  Entwicklers frei. Die Reserve zählt innerhalb dieses Teils. Twitch hat einen Bucket für alle App Access Tokens einer
+  Client-ID – ein zweites App-Token bringt keine Punkte dazu. Aufrufe mit einem **User** Access Token zählen
+  stattdessen gegen einen Bucket pro Nutzer, große Apps sollten ihre eigenen Aufrufe also mit User-Tokens machen, wo
+  der Endpunkt es erlaubt, und sonst den Anteil senken.
+
+<Note>
+  **Große Apps brauchen Zeit.** Jede Nutzer-Subscription ist ein Aufruf: 100.000 Streamer × 5 Typen sind 500.000
+  Aufrufe – bei 800 pro Minute sind das **mehr als 10 Stunden** (mit der Standard-Reserve bekommt Hintergrundarbeit die
+  volle Auffüllung, aber keinen Burst; mit `TWITCH_RATE_LIMIT_SHARE=0.5` sind es mehr als 20 Stunden). Das gilt immer,
+  wenn das Gateway alle erneut abonniert: ein neuer Conduit (nach einem Verlust von Redis, einem von Twitch gelöschten
+  Conduit, einer App, die aus der [Inaktivität](#inactive-apps) zurückkommt) und ein Abgleich nach einer Änderung von
+  Bot oder `subscriptionTypes`. Neue Grants reihen sich dahinter ein. Ein IDENTIFY, das einen neuen Conduit anlegt,
+  stellt jeden Nutzer vor READY wieder her und wartet deshalb genauso lange; das Log zeigt einmal pro Minute und App
+  `Twitch's request bucket is low, background work waits`, solange Hintergrundarbeit zurückgehalten wird.
+</Note>
+
+## Inaktive Apps {#inactive-apps}
+
+Apps, die kein Client mehr nutzt, werden in zwei Schritten aufgeräumt (stündlich geprüft; eine Verbindung, die offen
+bleibt, zählt als Nutzung, egal wie lange sie dauert):
+
+<img src="/images/diagrams/de/inactive-apps.svg" alt="Inaktive Apps: Nach GATEWAY_INACTIVE_APP_DAYS (30) ohne Client werden der Conduit und seine Subscriptions gelöscht, die Nutzer bleiben; nach GATEWAY_APP_RETENTION_DAYS (180) wird die App vollständig entfernt und alle Nutzer müssen erneut autorisieren" />
+
+1. **Nach `GATEWAY_INACTIVE_APP_DAYS` (Standard 30):** Das Gateway löscht den Conduit der App bei Twitch und mit ihm
+   alle ihre Subscriptions – Twitch sendet keine Events mehr. Die autorisierten Nutzer bleiben erhalten, das nächste
+   IDENTIFY legt also einen neuen Conduit an und abonniert alles erneut. Nur Nutzer, die die App autorisieren,
+   **während** sie inaktiv ist, gehen verloren (ohne Conduit gibt es kein `user.authorization.grant`) – sie müssen sie
+   erneut autorisieren.
+2. **Nach `GATEWAY_APP_RETENTION_DAYS` (Standard 180):** Die App wird vollständig aus Redis entfernt – Datensatz,
+   Token, autorisierte Nutzer und die Subscriptions, die sie für andere Kanäle angefordert hat. Ein späteres IDENTIFY
+   beginnt von vorn, und **alle** ihre Nutzer müssen sie erneut autorisieren.
+
+Das Gateway braucht ein gültiges App Access Token, um einen Conduit zu löschen. Hat es keins, lehnt es stattdessen die
+Webhooks der App ab (`410`); Twitch deaktiviert dann den Shard des Conduits und löscht den Conduit nach 72 Stunden
+selbst. `0` schaltet jeden der beiden Schritte ab.

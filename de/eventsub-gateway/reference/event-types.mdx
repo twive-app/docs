@@ -1,0 +1,208 @@
+---
+title: "Event-Typen und Scopes"
+description: "Welche EventSub-Typen das Gateway für deine Nutzer anlegt, welchen Scope jeder braucht und welche du für jeden Kanal abonnieren kannst."
+icon: "key"
+---
+
+Das Gateway abonniert für dich – die Subscriptions deiner autorisierten Nutzer legst du nie selbst an. Welche es
+anlegt, hängt von den Scopes ab, die ein Nutzer deiner Anwendung gewährt hat, von deinem Bot und von deinen
+`subscriptionTypes` (siehe [IDENTIFY und Filter](/de/eventsub-gateway/guides/identify-and-filters#what-your-application-subscribes-to)).
+Jede Subscription geht an den EventSub-Conduit, den das Gateway für deine Anwendung verwaltet.
+
+## Event-Namen {#event-names}
+
+Jeder EventSub-Typ kommt als DISPATCH an, mit seinem Namen in Großbuchstaben, Punkte durch Unterstriche ersetzt:
+`channel.chat.message` → `CHANNEL_CHAT_MESSAGE`. `d` ist das `event`-Objekt der EventSub-Benachrichtigung, unverändert –
+seine Felder stehen in [Twitchs EventSub-Referenz](https://dev.twitch.tv/docs/eventsub/eventsub-subscription-types/).
+
+`events` und `subscriptionTypes` in [IDENTIFY](/de/eventsub-gateway/reference/identify) nehmen beide Formen, in
+beliebiger Schreibweise: `channel.chat.message`, `CHANNEL_CHAT_MESSAGE` und `Channel.Chat.Message` sind derselbe Typ.
+
+## Für deine Anwendung {#for-your-application}
+
+Einmal pro Anwendung angelegt, bei ihrem ersten IDENTIFY – nicht pro Nutzer:
+
+| EventSub-Typ                | Version | Dispatch-Event              | Condition             |
+|-----------------------------|---------|-----------------------------|-----------------------|
+| `user.authorization.grant`  | 1       | `USER_AUTHORIZATION_GRANT`  | `client_id`: deine App    |
+| `user.authorization.revoke` | 1       | `USER_AUTHORIZATION_REVOKE` | `client_id`: deine App    |
+
+Sie sagen dem Gateway, welche Nutzer deine Anwendung autorisiert haben. `subscriptionTypes` berührt sie nie. Widerruft
+Twitch sie, abonniert das Gateway sie erneut (siehe
+[SUBSCRIPTION_REVOKED](/de/eventsub-gateway/reference/events#subscription_revoked)).
+
+## Für jeden autorisierten Nutzer {#for-every-authorized-user}
+
+Für jeden Nutzer angelegt, der deine Anwendung autorisiert hat, egal welche Scopes er gewährt hat. In der Condition ist
+"der Nutzer" die ID des autorisierenden Nutzers.
+
+| EventSub-Typ     | Version | Dispatch-Event   | Condition                       |
+|------------------|---------|------------------|---------------------------------|
+| `stream.online`  | 1       | `STREAM_ONLINE`  | `broadcaster_user_id`: der Nutzer |
+| `stream.offline` | 1       | `STREAM_OFFLINE` | `broadcaster_user_id`: der Nutzer |
+
+## Nach Scope {#by-scope}
+
+Jeder Typ unten – mit der Version, die das Gateway anlegt (`v1`, `v2`, `beta`) – wird angelegt, sobald der Nutzer
+den Scope daneben gewährt hat. Wo mehrere Scopes stehen, reicht einer davon. Ein Typ, den zwei gewährte Scopes
+freischalten, wird einmal angelegt.
+
+### Kanal {#channel}
+
+Die Condition ist `broadcaster_user_id`: der Nutzer. Die Guest-Star-Typen fügen `moderator_user_id` hinzu, ebenfalls
+der Nutzer, und brauchen einen der Guest-Star-Scopes: `channel:read:guest_star`, `channel:manage:guest_star`,
+`moderator:read:guest_star` oder `moderator:manage:guest_star`.
+
+| EventSub-Typ                                                | Scope                                                                                                                    |
+|-------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------|
+| `channel.bits.use` v1                                       | `bits:read`                                                                                                              |
+| `channel.cheer` v1                                          | `bits:read`                                                                                                              |
+| `channel.custom_power_up_redemption.add` v1                 | `bits:read`                                                                                                              |
+| `channel.ad_break.begin` v1                                 | `channel:read:ads`                                                                                                       |
+| `channel.charity_campaign.donate` v1                        | `channel:read:charity`                                                                                                   |
+| `channel.charity_campaign.start` v1                         | `channel:read:charity`                                                                                                   |
+| `channel.charity_campaign.progress` v1                      | `channel:read:charity`                                                                                                   |
+| `channel.charity_campaign.stop` v1                          | `channel:read:charity`                                                                                                   |
+| `channel.goal.begin` v1                                     | `channel:read:goals`                                                                                                     |
+| `channel.goal.progress` v1                                  | `channel:read:goals`                                                                                                     |
+| `channel.goal.end` v1                                       | `channel:read:goals`                                                                                                     |
+| `channel.guest_star_session.begin` beta                     | ein Guest-Star-Scope (oben) |
+| `channel.guest_star_session.end` beta                       | ein Guest-Star-Scope (oben) |
+| `channel.guest_star_guest.update` beta                      | ein Guest-Star-Scope (oben) |
+| `channel.guest_star_settings.update` beta                   | ein Guest-Star-Scope (oben) |
+| `channel.hype_train.begin` v2                               | `channel:read:hype_train`                                                                                                |
+| `channel.hype_train.progress` v2                            | `channel:read:hype_train`                                                                                                |
+| `channel.hype_train.end` v2                                 | `channel:read:hype_train`                                                                                                |
+| `channel.poll.begin` v1                                     | `channel:read:polls` oder `channel:manage:polls`                                                                           |
+| `channel.poll.progress` v1                                  | `channel:read:polls` oder `channel:manage:polls`                                                                           |
+| `channel.poll.end` v1                                       | `channel:read:polls` oder `channel:manage:polls`                                                                           |
+| `channel.prediction.begin` v1                               | `channel:read:predictions` oder `channel:manage:predictions`                                                               |
+| `channel.prediction.progress` v1                            | `channel:read:predictions` oder `channel:manage:predictions`                                                               |
+| `channel.prediction.lock` v1                                | `channel:read:predictions` oder `channel:manage:predictions`                                                               |
+| `channel.prediction.end` v1                                 | `channel:read:predictions` oder `channel:manage:predictions`                                                               |
+| `channel.channel_points_automatic_reward_redemption.add` v2 | `channel:read:redemptions` oder `channel:manage:redemptions`                                                               |
+| `channel.channel_points_custom_reward.add` v1               | `channel:read:redemptions` oder `channel:manage:redemptions`                                                               |
+| `channel.channel_points_custom_reward.update` v1            | `channel:read:redemptions` oder `channel:manage:redemptions`                                                               |
+| `channel.channel_points_custom_reward.remove` v1            | `channel:read:redemptions` oder `channel:manage:redemptions`                                                               |
+| `channel.channel_points_custom_reward_redemption.add` v1    | `channel:read:redemptions` oder `channel:manage:redemptions`                                                               |
+| `channel.channel_points_custom_reward_redemption.update` v1 | `channel:read:redemptions` oder `channel:manage:redemptions`                                                               |
+| `channel.subscribe` v1                                      | `channel:read:subscriptions`                                                                                             |
+| `channel.subscription.end` v1                               | `channel:read:subscriptions`                                                                                             |
+| `channel.subscription.gift` v1                              | `channel:read:subscriptions`                                                                                             |
+| `channel.subscription.message` v1                           | `channel:read:subscriptions`                                                                                             |
+| `channel.vip.add` v1                                        | `channel:read:vips` oder `channel:manage:vips`                                                                             |
+| `channel.vip.remove` v1                                     | `channel:read:vips` oder `channel:manage:vips`                                                                             |
+
+### Moderation {#moderation}
+
+Die Condition ist `broadcaster_user_id`: der Nutzer. Jeder Typ außer `channel.ban`, `channel.unban`,
+`channel.moderator.add` und `channel.moderator.remove` fügt `moderator_user_id` hinzu, ebenfalls der Nutzer – er
+autorisiert als Broadcaster und Moderator seines eigenen Kanals.
+
+| EventSub-Typ                         | Scope                                                                    |
+|--------------------------------------|--------------------------------------------------------------------------|
+| `channel.ban` v1                     | `channel:moderate`                                                       |
+| `channel.unban` v1                   | `channel:moderate`                                                       |
+| `channel.moderator.add` v1           | `moderation:read`                                                        |
+| `channel.moderator.remove` v1        | `moderation:read`                                                        |
+| `automod.message.hold` v2            | `moderator:manage:automod`                                               |
+| `automod.message.update` v2          | `moderator:manage:automod`                                               |
+| `automod.terms.update` v1            | `moderator:manage:automod`                                               |
+| `automod.settings.update` v1         | `moderator:read:automod_settings` oder `moderator:manage:automod_settings` |
+| `channel.follow` v2                  | `moderator:read:followers`                                               |
+| `channel.shield_mode.begin` v1       | `moderator:read:shield_mode` oder `moderator:manage:shield_mode`           |
+| `channel.shield_mode.end` v1         | `moderator:read:shield_mode` oder `moderator:manage:shield_mode`           |
+| `channel.shoutout.create` v1         | `moderator:read:shoutouts` oder `moderator:manage:shoutouts`               |
+| `channel.shoutout.receive` v1        | `moderator:read:shoutouts` oder `moderator:manage:shoutouts`               |
+| `channel.suspicious_user.message` v1 | `moderator:read:suspicious_users`                                        |
+| `channel.suspicious_user.update` v1  | `moderator:read:suspicious_users`                                        |
+| `channel.unban_request.create` v1    | `moderator:read:unban_requests` oder `moderator:manage:unban_requests`     |
+| `channel.unban_request.resolve` v1   | `moderator:read:unban_requests` oder `moderator:manage:unban_requests`     |
+| `channel.warning.acknowledge` v1     | `moderator:read:warnings` oder `moderator:manage:warnings`                 |
+| `channel.warning.send` v1            | `moderator:read:warnings` oder `moderator:manage:warnings`                 |
+
+#### `channel.moderate` {#channel-moderate}
+
+`channel.moderate` braucht eine Kombination von Scopes. Das Gateway legt ihn mit der Condition `broadcaster_user_id`
+und `moderator_user_id` (beide der Nutzer) an, sobald der Nutzer **einen Scope aus jeder Zeile** gewährt hat:
+
+| Nötig für Version 1                                                 |
+|----------------------------------------------------------------------|
+| `moderator:read:blocked_terms` oder `moderator:manage:blocked_terms`   |
+| `moderator:read:chat_settings` oder `moderator:manage:chat_settings`   |
+| `moderator:read:unban_requests` oder `moderator:manage:unban_requests` |
+| `moderator:read:banned_users` oder `moderator:manage:banned_users`     |
+| `moderator:read:chat_messages` oder `moderator:manage:chat_messages`   |
+| `moderator:read:moderators`                                          |
+| `moderator:read:vips`                                                |
+
+Mit zusätzlich `moderator:read:warnings` oder `moderator:manage:warnings` ist es Version 2.
+
+### Chat {#chat}
+
+Chat-Events kommen auf zwei Wegen – dein Bot liest den Chat des Kanals, oder das eigene Konto des Nutzers tut es:
+
+- **Über deinen Bot:** Der Nutzer gewährt `channel:bot`, und du sendest die User-ID deines Bots als `botUserId` in
+  IDENTIFY. Die Condition ist `broadcaster_user_id`: der Nutzer, `user_id`: der Bot.
+- **Über den Nutzer:** Der Nutzer gewährt `user:read:chat` **und** `user:bot`. Die Condition ist
+  `broadcaster_user_id` und `user_id`: beide der Nutzer. Dieser Weg bringt außerdem
+  `channel.chat.user_message_hold` und `.user_message_update`.
+
+Jeder Chat-Typ wird in Version 1 angelegt.
+
+| EventSub-Typ                       | Über deinen Bot | Über den Nutzer |
+|------------------------------------|--------------|--------------|
+| `channel.chat.clear`               | ja          | ja          |
+| `channel.chat.clear_user_messages` | ja          | ja          |
+| `channel.chat.message`             | ja          | ja          |
+| `channel.chat.message_delete`      | ja          | ja          |
+| `channel.chat.notification`        | ja          | ja          |
+| `channel.chat_settings.update`     | ja          | ja          |
+| `channel.chat.user_message_hold`   | –            | ja          |
+| `channel.chat.user_message_update` | –            | ja          |
+
+Ohne `botUserId` schaltet `channel:bot` nichts frei – wie du den Bot festlegst:
+[dein Bot](/de/eventsub-gateway/guides/identify-and-filters#your-bot). Ändert sich der Bot, ziehen die Chat-Subscriptions
+aller Nutzer zum neuen um. Lehnt Twitch eine Chat-Subscription ab – z. B. weil der Bot im Kanal nicht erlaubt ist –,
+bekommst du [SUBSCRIPTION_FAILED](/de/eventsub-gateway/reference/events#subscription_failed) mit Status `403`.
+
+<Note>
+  `channel:bot` und `user:read:chat` schalten dieselben sechs Typen frei. Ein Nutzer, der beide gewährt, bekommt jeden
+  Typ einmal – entweder mit dem Bot oder mit seinem eigenen Konto, nie beides.
+</Note>
+
+### Nutzer {#user}
+
+Die Condition ist `user_id`: der Nutzer.
+
+| EventSub-Typ              | Scope                                          |
+|---------------------------|------------------------------------------------|
+| `user.update` v1          | `user:read:email`                              |
+| `user.whisper.message` v1 | `user:read:whispers` oder `user:manage:whispers` |
+
+## Für jeden Kanal {#for-any-channel}
+
+Diese Typen brauchen keine Autorisierung, du kannst sie also für Kanäle abonnieren, die deine Anwendung nie autorisiert
+haben – über HTTP, siehe [andere Kanäle abonnieren](/de/eventsub-gateway/guides/subscribing-to-other-channels). Das
+Gateway legt sie genau in dieser Version an:
+
+| EventSub-Typ                 | Version | Condition                                                           |
+|------------------------------|---------|---------------------------------------------------------------------|
+| `stream.online`              | 1       | `broadcaster_user_id`                                               |
+| `stream.offline`             | 1       | `broadcaster_user_id`                                               |
+| `channel.update`             | 2       | `broadcaster_user_id`                                               |
+| `channel.raid`               | 1       | genau eins von `from_broadcaster_user_id`, `to_broadcaster_user_id` |
+| `channel.shared_chat.begin`  | 1       | `broadcaster_user_id`                                               |
+| `channel.shared_chat.update` | 1       | `broadcaster_user_id`                                               |
+| `channel.shared_chat.end`    | 1       | `broadcaster_user_id`                                               |
+| `user.update`                | 1       | `user_id`                                                           |
+
+## Was `subscriptionTypes` und `events` annehmen {#what-subscriptiontypes-and-events-accept}
+
+- **`subscriptionTypes`** nimmt nur die Typen, die das Gateway für deine Nutzer anlegt – die unter
+  [für jeden autorisierten Nutzer](#for-every-authorized-user) und [nach Scope](#by-scope), `channel.moderate`
+  eingeschlossen. Alles andere, z. B. `channel.raid` oder `user.authorization.grant`, schließt die Verbindung mit
+  `4010`: Es aufzulisten würde nichts ändern.
+- **`events`** nimmt jeden EventSub-Typ, den Twitch hat – auch die deiner HTTP-Subscriptions –, plus die eigenen
+  `SUBSCRIPTION_REVOKED`, `SUBSCRIPTION_FAILED` und `USER_SUBSCRIBED` des Gateways. `READY` und `RESUMED` werden
+  nie gefiltert und lassen sich nicht auflisten.

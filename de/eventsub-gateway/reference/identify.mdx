@@ -1,0 +1,130 @@
+---
+title: "IDENTIFY"
+description: "Die Felder von IDENTIFY (op 1), was das Gateway prüft und jede Antwort."
+icon: "id-card"
+---
+
+Wie du die Felder wählst – den Bot, `subscriptionTypes` und `events` –, erklärt die Anleitung
+[IDENTIFY und Filter](/de/eventsub-gateway/guides/identify-and-filters) mit Beispielen.
+
+## IDENTIFY (op 1) {#identify-op-1}
+
+Sende IDENTIFY oder RESUME standardmäßig innerhalb von 30 Sekunden nach dem Verbinden, sonst wird die Verbindung mit
+`4003` geschlossen.
+
+```json
+{
+  "op": 1,
+  "d": {
+    "clientId": "deine Twitch-Client-ID",
+    "clientSecret": "dein Twitch-Client-Secret",
+    "botUserId": "123456789",
+    "subscriptionTypes": [
+      "channel.chat.message",
+      "stream.online",
+      "stream.offline"
+    ],
+    "events": ["CHANNEL_CHAT_MESSAGE", "STREAM_ONLINE"]
+  }
+}
+```
+
+| Feld                | Pflicht | Beschreibung                                                                                                                                                                                                                                                                                             |
+|---------------------|---------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `clientId`          | ja      | Client-ID deiner Twitch-Anwendung                                                                                                                                                                                                                                                                        |
+| `clientSecret`      | ja      | Client Secret – nur genutzt, um ein App Access Token zu holen; das Gateway speichert einen Hash, nie das Secret                                                                                                                                                                                          |
+| `botUserId`         | nein    | User-ID deines Bot-Kontos – nötig für Chat-Events über den Scope `channel:bot`. Lass es weg, um den gespeicherten Wert zu behalten, sende `null`, um ihn zu entfernen. Ein unbekannter Nutzer schließt die Verbindung mit `4004`                                                                         |
+| `subscriptionTypes` | nein    | Nur diese Typen für autorisierte Nutzer abonnieren (Dispatch-Name oder EventSub-Typ, bis zu 250). Lass es weg, um den gespeicherten Wert zu behalten, sende `null` für jeden Typ, den die Scopes erlauben. Ein unbekannter Name – oder ein Typ, den das Gateway nie für einen Nutzer anlegt, z. B. `channel.raid` – schließt die Verbindung mit `4010` |
+| `events`            | nein    | Nur diese Events empfangen (Dispatch-Name oder EventSub-Typ, bis zu 250). Lass es weg, um alles zu empfangen. Ein unbekannter Name schließt die Verbindung mit `4010` – wie es sich von `subscriptionTypes` unterscheidet: [`subscriptionTypes` oder `events`?](/de/eventsub-gateway/guides/identify-and-filters#subscriptiontypes-or-events) |
+| `shard`             | nein    | `[id, count]`: nur die Events der Kanäle empfangen, deren User-ID % `count` gleich `id` ist – für eine Anwendung mit vielen Kanälen in mehreren Prozessen, siehe [Sharding](/de/eventsub-gateway/guides/sharding). Lass es weg, um jeden Kanal zu empfangen. Alles außer `0 ≤ id < count ≤ 256` schließt die Verbindung mit `4013` |
+
+Welche Typen es gibt und welcher Scope jeden freischaltet: [Event-Typen und Scopes](/de/eventsub-gateway/reference/event-types).
+
+## Feldregeln {#field-rules}
+
+Ein Feld, das eine dieser Regeln verletzt, schließt die Verbindung mit `4002` ("Invalid IDENTIFY payload") – bevor
+irgendetwas anderes geprüft wird:
+
+| Feld                | Typ                        | Regel                                                                                |
+|---------------------|----------------------------|--------------------------------------------------------------------------------------|
+| `clientId`          | string                     | 1–64 Buchstaben und Ziffern                                                          |
+| `clientSecret`      | string                     | 1–128 Zeichen                                                                        |
+| `botUserId`         | string \| null             | 1–20 Ziffern                                                                         |
+| `subscriptionTypes` | string[] \| null           | höchstens 250 Einträge, jeder 1–100 Zeichen                                          |
+| `events`            | string[]                   | höchstens 250 Einträge, jeder 1–100 Zeichen – `null` ist nicht erlaubt, lass es stattdessen weg |
+| `shard`             | [integer, integer]         | genau zwei Ganzzahlen – ihr Bereich wird später geprüft (`4013`)                     |
+
+Namen in `subscriptionTypes` und `events` sind unabhängig von Groß- und Kleinschreibung und dürfen in beiden Formen
+angegeben werden (`channel.cheer` oder `CHANNEL_CHEER`). Das Gateway entfernt Duplikate aus `subscriptionTypes`,
+speichert sie als EventSub-Typen und sortiert sie – so zeigt READY sie.
+
+## Was das Gateway prüft {#what-the-gateway-checks}
+
+Die Prüfungen laufen in dieser Reihenfolge; die erste, die fehlschlägt, entscheidet die Antwort:
+
+<Steps>
+  <Step title="Schon authentifiziert">
+    Auf dieser Verbindung wurde schon IDENTIFY oder RESUME gesendet, oder eins läuft noch: mit `4005` geschlossen.
+  </Step>
+  <Step title="Fehlversuche von deiner Adresse">
+    Deine Adresse hat zu viele IDENTIFY/RESUME mit falschen Zugangsdaten gesendet: mit `4007` geschlossen (siehe
+    [Verbindungslimits](/de/eventsub-gateway/reference/close-codes#connection-limits)).
+  </Step>
+  <Step title="Filter und Shard">
+    Ein unbekannter Name in `events` oder `subscriptionTypes` schließt mit `4010`, ein ungültiger `shard` mit `4013`.
+  </Step>
+  <Step title="Zu spät">
+    Die Zeit nach dem Verbinden (standardmäßig 30 Sekunden) ist abgelaufen, bevor IDENTIFY ankam: mit `4003`
+    geschlossen. Ist IDENTIFY angenommen, darf es so lange dauern wie nötig – das Einrichten einer großen Anwendung
+    kann länger dauern.
+  </Step>
+  <Step title="Zugangsdaten">
+    Das Gateway fragt Twitch mit `clientId` und `clientSecret` nach einem App Access Token. Falsche Zugangsdaten
+    schließen mit `4004`; ist Twitch nicht erreichbar, bekommst du INVALID_SESSION.
+  </Step>
+  <Step title="Bot">
+    Eine neue `botUserId` – eine, die vom gespeicherten Bot abweicht – wird bei Twitch nachgeschlagen. Ein unbekannter
+    Nutzer schließt mit `4004`; kann Twitch nicht antworten, wird der Bot angenommen. Dieselbe `botUserId` wie vorher,
+    oder keine, überspringt das Nachschlagen.
+  </Step>
+  <Step title="Einrichten">
+    Das Gateway speichert `subscriptionTypes` und richtet den Conduit und die Subscriptions deiner Anwendung ein
+    (siehe [so funktioniert es](/de/eventsub-gateway/overview#how-it-works)). Schlägt das fehl, bekommst du
+    INVALID_SESSION.
+  </Step>
+  <Step title="READY">
+    Die Session wird angelegt und [READY](/de/eventsub-gateway/reference/ready) gesendet.
+  </Step>
+</Steps>
+
+Trennt sich dein Client, während IDENTIFY läuft, wird die neue Session sofort verworfen.
+
+## Antwort {#answer}
+
+Die Antwort ist [READY](/de/eventsub-gateway/reference/ready) oder
+[INVALID_SESSION](/de/eventsub-gateway/reference/connection-lifecycle#invalid_session-op-7), wenn die Anwendung nicht
+eingerichtet werden konnte. Falsche Zugangsdaten schließen die Verbindung mit `4004`; ist Twitch zum Prüfen nicht
+erreichbar, bekommst du stattdessen INVALID_SESSION "Twitch is unavailable, try again later" – deine Zugangsdaten sind
+in Ordnung, sende nach ein paar Sekunden erneut IDENTIFY. (Solange das Gateway noch ein gültiges App Access Token für
+dasselbe Secret hat, nutzt es dieses, und ein Ausfall von Twitch hält das IDENTIFY nicht auf.)
+
+Jede Antwort außer READY, mit ihrer Begründung oder Meldung:
+
+| Antwort           | Begründung / Meldung                                             | Ursache                                                     |
+|-------------------|------------------------------------------------------------------|-------------------------------------------------------------|
+| Schließen `4002`  | `Invalid IDENTIFY payload`                                       | Ein Feld verletzt die [Feldregeln](#field-rules)            |
+| Schließen `4005`  | `Already authenticated`                                          | Zweites IDENTIFY/RESUME auf dieser Verbindung               |
+| Schließen `4010`  | `Unknown events: …`                                              | Unbekannte Namen in `events` (bis zu 5 werden gelistet)     |
+| Schließen `4010`  | `Invalid subscription types: …`                                  | Unbekannte oder nicht anlegbare Namen in `subscriptionTypes` |
+| Schließen `4013`  | `Invalid shard [id, count]: needs 0 ≤ id < count ≤ 256`          | `shard` außerhalb des Bereichs                              |
+| Schließen `4003`  | `You must IDENTIFY or RESUME within 30 seconds`                  | IDENTIFY kam zu spät                                        |
+| Schließen `4004`  | `Invalid clientId or clientSecret`                               | Twitch hat die Zugangsdaten abgelehnt                       |
+| Schließen `4004`  | `Invalid botUserId`                                              | Kein Twitch-Nutzer mit dieser ID                            |
+| INVALID_SESSION   | `Twitch is unavailable, try again later`                         | Twitch war zum Prüfen der Zugangsdaten nicht erreichbar     |
+| INVALID_SESSION   | `Could not set up EventSub for this application, try again later` | Conduit oder Subscriptions ließen sich nicht einrichten    |
+| INVALID_SESSION   | `Service temporarily unavailable, try again later`               | Der eigene Speicher des Gateways (Redis) ist ausgefallen    |
+
+Nach INVALID_SESSION bleibt die Verbindung offen: Warte 1–5 Sekunden und sende darauf erneut IDENTIFY. Ein `4004` zählt
+als Fehlversuch deiner Adresse, ein INVALID_SESSION nicht.
+
+Alle Close Codes: [Close Codes](/de/eventsub-gateway/reference/close-codes).

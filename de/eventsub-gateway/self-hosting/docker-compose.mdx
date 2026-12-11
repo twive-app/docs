@@ -1,0 +1,265 @@
+---
+title: "Docker Compose"
+description: "Das Gateway mit Docker Compose starten – auf einem Server oder auf deinem eigenen Rechner."
+icon: "docker"
+---
+
+import SelfHostedOnly from "/snippets/de/eventsub-gateway/self-hosted-only.mdx";
+
+<SelfHostedOnly />
+
+`compose.yml` startet das Gateway (`ghcr.io/twive-app/eventsub-gateway:latest`) hinter einem kleinen Load Balancer
+und ein Redis mit Persistenz. Prüfe vorher die [Voraussetzungen](/de/eventsub-gateway/self-hosting/requirements).
+
+## Webhook-Secret {#webhook-secret}
+
+Twitch signiert jeden Webhook mit einem Secret (HMAC-SHA256), das Gateway lehnt jede Nachricht ab, deren Signatur
+nicht passt. Erzeuge eins (10–100 Zeichen):
+
+```bash
+openssl rand -hex 32
+```
+
+und setze es als `TWITCH_WEBHOOK_SECRET` (oder leg es in eine Datei und setze `TWITCH_WEBHOOK_SECRET_FILE`).
+
+**Später ändern:** Twitch signiert weiter mit dem Secret, das im Conduit-Shard jeder App gespeichert ist. Das Gateway
+schreibt den Shard (Callback-URL + Secret) beim **ersten IDENTIFY jeder App nach dem Start des Gateways** – ein RESUME
+tut das nicht. Bis eine App sich nach dem Neustart erneut identifiziert, sind ihre Events mit dem alten Secret signiert
+und werden abgelehnt (`403`).
+
+<Warning>
+  Ändere das Secret nur zusammen mit einem Neustart, nach dem die Clients deiner Apps IDENTIFY senden (nicht nur
+  RESUME).
+</Warning>
+
+## Mit Docker Compose starten {#start-with-docker-compose}
+
+<Steps>
+  <Step title="compose.yml, Caddyfile und .env herunterladen">
+    ```bash
+    mkdir eventsub-gateway && cd eventsub-gateway
+    GH=https://raw.githubusercontent.com
+    RAW=$GH/twive-app/eventsub-gateway/main
+    curl -fsSLO $RAW/compose.yml
+    curl -fsSLO $RAW/Caddyfile
+    curl -fsSL $RAW/.env.example -o .env
+    ```
+  </Step>
+
+  <Step title=".env ausfüllen">
+    Fülle den Block `REQUIRED` in `.env` aus:
+
+    ```dotenv
+    TWITCH_WEBHOOK_CALLBACK_URL=https://api.example.com/twitch/webhook/callback
+    TWITCH_WEBHOOK_SECRET=<output of openssl rand -hex 32>
+    ```
+
+    `TWITCH_WEBHOOK_CALLBACK_URL` ist die öffentliche HTTPS-URL von `POST /twitch/webhook/callback` – siehe
+    [Reverse Proxy und TLS](/de/eventsub-gateway/self-hosting/reverse-proxy). Alles andere hat Standardwerte (siehe
+    `.env.example` und [Variablen](/de/eventsub-gateway/configuration/variables)).
+  </Step>
+
+  <Step title="Starten">
+    ```bash
+    docker compose up -d
+    # auf "Gateway is now running!" warten
+    docker compose logs -f eventsub-gateway
+    # eventsub-gateway: healthy
+    docker compose ps
+    ```
+  </Step>
+
+  <Step title="Hinter deinen Reverse Proxy stellen">
+    Siehe [Reverse Proxy und TLS](/de/eventsub-gateway/self-hosting/reverse-proxy), dann
+    [prüfen, dass alles funktioniert](#check-that-everything-works).
+  </Step>
+</Steps>
+
+## Der Load Balancer {#the-load-balancer}
+
+`compose.yml` stellt einen kleinen Load Balancer vor das Gateway (Caddy, der Dienst `loadbalancer`, konfiguriert in
+der `Caddyfile`):
+
+<Tabs>
+  <Tab title="Eine Instanz">
+    Standard, `instances: 1` oben in `compose.yml`: Der Load Balancer leitet nur weiter.
+  </Tab>
+  <Tab title="Mehrere Instanzen">
+    Erhöhe `instances` – der Load Balancer verteilt die Clients auf sie, siehe
+    [mehrere Instanzen](/de/eventsub-gateway/self-hosting/several-instances).
+  </Tab>
+</Tabs>
+
+Der Load Balancer veröffentlicht `3000` und `3001` nur auf `127.0.0.1` – für einen Reverse Proxy auf demselben Host.
+
+<Warning>
+  Docker umgeht Host-Firewalls wie ufw, auf allen Interfaces veröffentlichte Ports wären also aus dem Internet
+  erreichbar. Entferne das `127.0.0.1:` in den `ports` des Dienstes `loadbalancer` nur, wenn es keinen Proxy gibt oder
+  er auf einem anderen Host läuft.
+</Warning>
+
+Andere Ports auf dem Host: Setze `SERVER_PORT` und `GATEWAY_PORT` in `.env` – mit `compose.yml` wählen sie nur die
+veröffentlichten Ports, in den Containern behält das Gateway `3000` und `3001`.
+
+## Konfiguration in compose.yml {#configuration-in-compose-yml}
+
+Die meisten Einstellungen gehören in `.env`. Einige werden in `compose.yml` gesetzt und haben Vorrang vor `.env` –
+`ENVIRONMENT`, `TZ` und `LOG_DEBUG` im Block oben, die Ports und `TRUSTED_PROXIES` im Dienst. Debug-Logs zum Beispiel
+schaltest du in `compose.yml` ein:
+
+```yaml compose.yml
+x-common:
+  # …
+  eventsub-gateway:
+    &eventsub-gateway-environment
+    ENVIRONMENT: "prod"
+    TZ: "Europe/Berlin"
+    LOG_DEBUG: "true"
+```
+
+dann `docker compose up -d`. Welcher Wert wo gewinnt:
+[Variablen mit compose.yml](/de/eventsub-gateway/configuration/variables#with-compose-yml).
+
+## Der Container {#the-container}
+
+Das Image `ghcr.io/twive-app/eventsub-gateway` enthält eine kompilierte Programmdatei auf einem minimalen Basis-Image –
+keine Shell, kein Paketmanager, keine Quellen. `compose.yml` startet es so:
+
+- **Als Nicht-Root-Nutzer, nur lesbar:** Das Dateisystem des Containers ist schreibgeschützt, nur `/tmp` ist
+  beschreibbar (im Speicher). Das Gateway hält seinen ganzen Zustand in Redis.
+- **Health-Check:** Das Image prüft sich alle 30 Sekunden mit `/app/gateway healthcheck`, das `GET /health` abfragt;
+  nach 3 Fehlschlägen in Folge markiert Docker den Container als `unhealthy`. `docker compose ps` zeigt es.
+- **Startreihenfolge:** Das Gateway startet, sobald das mitgelieferte Redis auf `PING` antwortet; der Load Balancer
+  nach dem Gateway.
+- **Stoppen:** `docker compose stop` (oder `down`, oder ein Update) sendet `SIGTERM` und wartet bis zu 15 Sekunden –
+  das Gateway übergibt seine Clients und beendet sich innerhalb weniger Sekunden (siehe
+  [Starten und Stoppen](/de/eventsub-gateway/self-hosting/requirements#starting-and-stopping)).
+- **Neustart:** `restart: unless-stopped` – nach einem Absturz und nach einem Neustart des Hosts, außer du hast es
+  gestoppt.
+
+```bash
+# das Log jeder Instanz
+docker compose logs -f eventsub-gateway
+docker compose exec eventsub-gateway /app/gateway --version
+# Clients machen nach dem Neustart RESUME
+docker compose restart eventsub-gateway
+```
+
+Der Image-Tag entscheidet, welche Version läuft – standardmäßig `latest`; leg mit `vX.Y.Z` eine fest, siehe
+[Image-Tags](/de/eventsub-gateway/operations/updating#image-tags).
+
+## Redis {#redis}
+
+Das mitgelieferte Redis hat kein Passwort und ist nur im Compose-Netzwerk erreichbar – lass `REDIS_USERNAME` und
+`REDIS_PASSWORD` in `.env` leer. Um stattdessen dein eigenes Redis zu nutzen, setze `REDIS_HOST` (und bei Bedarf
+`REDIS_PORT`, `REDIS_DB`, `REDIS_USERNAME`, `REDIS_PASSWORD`, `REDIS_TLS` für ein gehostetes Redis, das TLS verlangt)
+in `.env` – `compose.yml` übernimmt das automatisch, und das Start-Log zeigt, welches Redis genutzt wird
+(`REDIS | Connected` mit Host, Port, Datenbank und TLS). Das mitgelieferte Redis läuft dann ungenutzt weiter; lösche den
+Dienst `redis` und das `depends_on` des Gateways in `compose.yml`, wenn du es nicht willst. Anforderungen an dein
+eigenes Redis: [Redis](/de/eventsub-gateway/configuration/redis).
+
+<Note>
+  **"WARNING Memory overcommit must be enabled!"** im Redis-Log: Redis speichert im Hintergrund per Fork; ist
+  Overcommit abgeschaltet, kann dieser Fork bei knappem Speicher fehlschlagen, und das Speichern im Hintergrund (und
+  damit die Persistenz) scheitert. Schalte es **auf dem Host** ein – ein Container kann diese Kernel-Einstellung nicht
+  ändern, sie kann also nicht in `compose.yml`:
+
+  ```bash
+  # sofort
+  sudo sysctl vm.overcommit_memory=1
+  # nach jedem Neustart
+  echo "vm.overcommit_memory = 1" \
+    | sudo tee /etc/sysctl.d/99-redis.conf
+  ```
+</Note>
+
+## Auf deinem eigenen Rechner {#on-your-own-computer}
+
+Um eine App gegen das Gateway zu entwickeln, betreibst du es auf deinem Rechner mit derselben `compose.yml` – kein
+Server, keine Domain, kein Reverse Proxy:
+
+<Steps>
+  <Step title="Einen Tunnel starten">
+    Twitch liefert Webhooks nur an eine öffentliche HTTPS-URL auf Port 443, also mach `SERVER_PORT` mit einem Tunnel
+    erreichbar, z. B.
+    [cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/)
+    oder [ngrok](https://ngrok.com). Starte ihn zuerst – Twitch verifiziert den Callback, sobald das Gateway einen
+    Conduit einrichtet:
+
+    ```bash
+    cloudflared tunnel --url http://localhost:3000
+    # oder: ngrok http 3000
+    ```
+  </Step>
+
+  <Step title="Die Callback-URL setzen">
+    Setze in `.env` `TWITCH_WEBHOOK_CALLBACK_URL=https://<your tunnel>/twitch/webhook/callback` und ein
+    `TWITCH_WEBHOOK_SECRET` wie oben.
+  </Step>
+
+  <Step title="Das Gateway starten">
+    `docker compose up -d` – die Ports sind schon nur auf `127.0.0.1` veröffentlicht.
+  </Step>
+
+  <Step title="Deine App verbinden">
+    Deine App verbindet sich mit `ws://localhost:3001`; `/health` und `/twitch/subscriptions` liegen auf
+    `http://localhost:3000` (oder den Ports, die du in `.env` als `GATEWAY_PORT` und `SERVER_PORT` gesetzt hast).
+    Die Prüfungen unter [prüfen, dass alles funktioniert](#check-that-everything-works) funktionieren mit diesen URLs
+    genauso – die Twitch CLI sogar ohne Tunnel, weil sie ihre Test-Events direkt an die angegebene URL schickt.
+  </Step>
+</Steps>
+
+Bekommt dein Tunnel bei jedem Start eine neue URL (wie der Quick Tunnel von cloudflared)? Trag die neue in `.env` ein
+und erstelle das Gateway neu mit `docker compose up -d --force-recreate eventsub-gateway`. Das Gateway richtet den
+Conduit jeder App bei ihrem nächsten IDENTIFY auf die neue URL aus, spätestens mit der Conduit-Prüfung innerhalb von
+5 Minuten.
+
+Um das Gateway stattdessen aus dem Quellcode zu starten (`bun run dev`), siehe den
+[Contributing Guide](https://github.com/twive-app/eventsub-gateway/blob/main/.github/CONTRIBUTING.md#set-up-the-project).
+
+## Prüfen, dass alles funktioniert {#check-that-everything-works}
+
+**Health:**
+
+```bash
+curl https://api.example.com/health
+# {"status":"ok", …, "checks":{"redis":{"ok":true, …},
+#  "gateway":{"ok":true}}, …}
+```
+
+**Ein Client:** Mit einem Checkout des [Repositorys eventsub-gateway](https://github.com/twive-app/eventsub-gateway) und
+[Bun](https://bun.com) (oder Node.js ≥ 22) verbindest du den [Beispiel-Client](/de/eventsub-gateway/guides/example-client)
+mit den Zugangsdaten einer beliebigen Twitch-App (aus der [Twitch Developer Console](https://dev.twitch.tv/console/apps)):
+
+```bash
+GATEWAY_URL=wss://gateway.example.com \
+TWITCH_CLIENT_ID=<client id> \
+TWITCH_CLIENT_SECRET=<client secret> \
+TWITCH_BOT_USER_ID=<optional: your bot's user id> \
+SUBSCRIPTION_TYPES=<optional: e.g. stream.online> \
+EVENTS=<optional: e.g. STREAM_ONLINE> \
+bun examples/eventsub-gateway-client.mjs
+# READY – session 2b6c3e64-…, 0 authorized user(s)
+```
+
+**Ein Webhook** mit der [Twitch CLI](https://dev.twitch.tv/docs/cli/), signiert mit deinem Secret. Die Callback-URL
+braucht `?client_id=` mit der Client-ID einer verbundenen App – so weiß das Gateway, zu welcher App ein Event gehört
+(die echten Conduit-Shards sind genauso eingerichtet). Events ohne sie, oder für eine App ohne Sessions, erreichen
+keinen Client.
+
+```bash
+CALLBACK="https://api.example.com/twitch/webhook/callback"
+CALLBACK="$CALLBACK?client_id=<client id>"
+SECRET="<TWITCH_WEBHOOK_SECRET>"
+
+# das Gateway beantwortet die Subscription-Challenge
+twitch event verify-subscription stream.online \
+  -F "$CALLBACK" -s "$SECRET"
+
+# Test-Event – der Beispiel-Client zeigt #1 STREAM_ONLINE
+twitch event trigger stream.online -t <any user id> \
+  -F "$CALLBACK" -s "$SECRET"
+```
+
+Dann [verbinde eine App](/de/eventsub-gateway/overview#connect-an-app) – genauso wie in der Cloud, mit deiner eigenen
+URL.

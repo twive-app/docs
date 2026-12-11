@@ -1,0 +1,76 @@
+---
+title: "Mehrere Instanzen"
+description: "Mehrere Gateway-Instanzen auf einem Redis als ein Gateway betreiben."
+icon: "clone"
+---
+
+import SelfHostedOnly from "/snippets/de/eventsub-gateway/self-hosted-only.mdx";
+
+<SelfHostedOnly />
+
+Beliebig viele Gateway-Instanzen können nebeneinander laufen – auf einem Host oder mehreren – als ein Gateway. Gib
+allen dieselbe Redis-Datenbank (`REDIS_*`, `REDIS_KEY_PREFIX`), dasselbe `TWITCH_WEBHOOK_SECRET` und dieselbe
+`TWITCH_WEBHOOK_CALLBACK_URL`, und stell sie für beide Ports hinter einen Load Balancer (oder deinen Reverse Proxy mit
+mehreren Upstreams). Sticky Sessions sind nicht nötig:
+
+- **Clients** dürfen sich mit jeder Instanz verbinden und auf jeder anderen RESUME machen – Sessions, Sequenznummern
+  und Replay-Buffer liegen in Redis. Eine Session, die auf eine andere Verbindung wechselt, schließt die alte mit
+  `4011`, wo auch immer sie ist.
+- **Twitchs Webhooks** dürfen jede Instanz erreichen. Die Instanz, die ein Event empfängt, gibt es an die Instanzen
+  weiter, die die Verbindungen der App halten (Redis Pub/Sub); geht eine solche Nachricht verloren, bekommt der Client
+  das Event spätestens mit seinem nächsten Heartbeat aus dem Replay-Buffer.
+- **Hintergrundarbeit** – die Conduit-Prüfung, das Aufräumen inaktiver Apps, das Einrichten einer App, die
+  Subscriptions eines Nutzers – läuft immer auf einer Instanz zur Zeit (Locks in Redis). Die Token-Erneuerung
+  (`RECONNECT`) läuft auf jeder Instanz für ihre eigenen Clients.
+- **Twitchs Rate Limit:** Die Instanzen teilen sich einen Request-Bucket pro App in Redis, zusammen senden sie also nie
+  mehr, als Twitch erlaubt – siehe [Twitchs Rate Limit](/de/eventsub-gateway/configuration/limits#twitchs-rate-limit).
+- **Versionen:** Alle Instanzen müssen dasselbe Cluster-Protokoll sprechen – eine neue prüft beim Start die laufenden
+  und stoppt, wenn eine abweicht (siehe [Aktualisieren](/de/eventsub-gateway/operations/updating)).
+- **Eine abgestürzte Instanz:** Innerhalb von etwa 30 Sekunden werden ihre Sessions fortsetzbar und ihre Verbindungen
+  zählen nicht mehr gegen `GATEWAY_MAX_CONNECTIONS_PER_IP`; ihre Clients verbinden sich mit den anderen.
+- **Überwachung:** Jede Instanz beantwortet `GET /health` und `GET /metrics` für sich selbst – überwache jede einzeln,
+  nicht über den Load Balancer. Siehe [Überwachung](/de/eventsub-gateway/operations/monitoring).
+
+<img src="/images/diagrams/de/several-instances.svg" alt="Mehrere Instanzen: Clients und Twitchs Webhooks erreichen über den Load Balancer jede Instanz; die Instanz, die ein Event empfängt, gibt es über Redis Pub/Sub an die Instanz mit der Verbindung des Clients weiter; alle teilen sich ein Redis" />
+
+## Wie sich die Instanzen kennen {#how-the-instances-know-each-other}
+
+Dafür gibt es keine Konfiguration – jede Instanz meldet sich in Redis an:
+
+- **Eine ID pro Start:** eine zufällige ID, im Start-Log (`CLUSTER | Instance registered`) und als `instanceId` in
+  `GET /health`. Eine neu gestartete Instanz ist eine neue.
+- **Ein Lebenszeichen**, alle 5 Sekunden erneuert (`instance:<id>` in [Redis](/de/eventsub-gateway/configuration/redis#keys)).
+  Eine Instanz, deren Lebenszeichen älter als 15 Sekunden ist, gilt als weg: Die anderen räumen hinter ihr auf – ihre
+  Sessions werden fortsetzbar, ihr Anteil an den Verbindungslimits wird frei. Eine Instanz, die normal stoppt, entfernt
+  ihr Lebenszeichen selbst, damit die anderen sofort übernehmen.
+- **Ein Posteingang:** ein Pub/Sub-Kanal pro Instanz für Events und andere Nachrichten zwischen den Instanzen. Eine
+  Nachricht erreicht ihre Instanz höchstens einmal; Redis bleibt die Quelle jedes Zustands, eine verlorene Nachricht
+  verzögert also nur – der Client holt aus dem Replay-Buffer auf.
+- **Locks** für Arbeit, die einmal laufen muss: Ein Lock gilt 30 Sekunden und wird erneuert, solange die Arbeit läuft –
+  stürzt sein Halter ab, läuft der Lock aus und eine andere Instanz kann übernehmen.
+
+Beim Start prüft jede Instanz außerdem das [Cluster-Protokoll](/de/eventsub-gateway/configuration/redis#cluster-protocol)
+der anderen und der Daten und weigert sich, neben einer anderen zu laufen.
+
+## Sie starten {#starting-them}
+
+Wo die Instanzen laufen, entscheidet, wie du sie startest und was die Last verteilt:
+
+**Mit `compose.yml`** ist der Load Balancer schon da. Setze `instances` oben in `compose.yml` und führe
+`docker compose up -d` aus – oder probier es mit `docker compose up -d --scale eventsub-gateway=3`, das bis zum
+nächsten `docker compose up -d` gilt. Der Load Balancer sucht die Container alle 5 Sekunden und schickt einen neuen
+WebSocket an die Instanz mit den wenigsten offenen; bestehende Verbindungen bleiben, wo sie sind, nach dem Hochskalieren
+füllen sich die neuen Instanzen also nur mit neuen Verbindungen.
+
+**Ohne Docker** ist jede Instanz ein eigener systemd-Dienst mit eigenen Ports – siehe
+[mehrere Instanzen ohne Docker](/de/eventsub-gateway/self-hosting/without-docker#several-instances-without-docker). Dein
+Reverse Proxy verteilt sie.
+
+**Im Pelican Panel** ist jede Instanz ein eigener Server, hinter deinem Reverse Proxy – siehe
+[mehrere Instanzen im Panel](/de/eventsub-gateway/self-hosting/pelican#several-instances-in-the-panel).
+
+## Redis für mehrere Instanzen {#redis-for-several-instances}
+
+Die Instanzen sprechen über Redis Pub/Sub miteinander, das die Datenbanknummer ignoriert; jede Instanz hat ihren
+eigenen Kanal, mehrere Gateways auf einem Redis bleiben also getrennt. Ein Redis-Nutzer mit ACLs braucht neben seinen
+Keys die Pub/Sub-Befehle und -Kanäle – siehe [Redis-ACL](/de/eventsub-gateway/configuration/redis#acl).

@@ -1,0 +1,202 @@
+---
+title: "Verbindungsablauf"
+description: "Verbinden, HELLO, HEARTBEAT, RESUME, RECONNECT und INVALID_SESSION."
+icon: "timeline"
+---
+
+Wie ein Client diese Opcodes nutzt – mit einem Beispiel –, erklärt die Anleitung
+[Sessions und Resume](/de/eventsub-gateway/guides/sessions-and-resume).
+
+## Verbinden {#connecting}
+
+```
+wss://gateway.twive.app/?v=1
+```
+
+Das ist die Cloud. Ein selbst gehostetes Gateway hat seinen eigenen Host – z. B. `wss://gateway.example.com` hinter
+deinem Reverse Proxy (siehe [Reverse Proxy und TLS](/de/eventsub-gateway/self-hosting/reverse-proxy)), lokal
+`ws://localhost:3001`. Für RESUME verbindest du dich erneut mit derselben URL.
+
+| Query-Parameter | Wert  |   Pflicht   | Beschreibung                                                                                                                                                            |
+|-----------------|-------|:-----------:|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `v`             | `1`   | empfohlen   | API-Version, die dein Client spricht – ohne sie bekommst du immer die neueste Version. Jeder andere Wert schließt die Verbindung mit [`4009`](/de/eventsub-gateway/reference/close-codes) |
+
+<Note>
+  Sende immer `v`: Wenn eine künftige Version das Protokoll ändert, bekommt ein Client, der nach `v=1` fragt, ein klares
+  `4009`, statt still kaputtzugehen.
+</Note>
+
+Was mit der Anfrage passiert:
+
+| Fall                                              | Ergebnis                                                                                       |
+|---------------------------------------------------|------------------------------------------------------------------------------------------------|
+| Ein WebSocket-Upgrade                             | Die Verbindung öffnet sich und HELLO folgt                                                     |
+| Eine einfache HTTP-Anfrage (kein Upgrade)         | HTTP `426 Upgrade Required`                                                                    |
+| Nicht unterstütztes `v`                           | Die Verbindung öffnet sich und wird sofort mit `4009` ("Unsupported gateway version …") geschlossen |
+| Ein Verbindungslimit ist erreicht                 | Die Verbindung öffnet sich und wird sofort mit `4007` geschlossen – siehe [Verbindungslimits](/de/eventsub-gateway/reference/close-codes#connection-limits) |
+| Das Gateway fährt gerade herunter                 | HTTP `503` auf eine Anfrage, oder RECONNECT und `1012` direkt nach dem Öffnen der Verbindung   |
+
+Der Server komprimiert keine Frames (kein `permessage-deflate`).
+
+## Ablauf einer Verbindung {#connection-lifecycle}
+
+<img src="/images/diagrams/de/connection-lifecycle.svg" alt="Ablauf einer Verbindung: verbinden, HELLO, IDENTIFY, READY, Heartbeats und Events; nach einem Abbruch: erneut verbinden, HELLO, RESUME, die verpassten Events und RESUMED" />
+
+Nach einem Verbindungsabbruch verbindet sich der Client erneut und macht RESUME – siehe [RESUME](#resume-op-2).
+
+Die Frames und Opcodes: [Payloads und Opcodes](/de/eventsub-gateway/reference/payloads-and-opcodes). IDENTIFY:
+[IDENTIFY](/de/eventsub-gateway/reference/identify). READY: [READY](/de/eventsub-gateway/reference/ready).
+
+## HELLO (op 0) {#hello-op-0}
+
+Der erste Frame nach dem Verbinden. Ab jetzt hast du standardmäßig 30 Sekunden, um
+[IDENTIFY](/de/eventsub-gateway/reference/identify) oder [RESUME](#resume-op-2) zu senden.
+
+| Feld                | Typ     | Beschreibung                                                   |
+|---------------------|---------|----------------------------------------------------------------|
+| `heartbeatInterval` | integer | Millisekunden zwischen zwei HEARTBEATs (standardmäßig `41250`) |
+
+```json
+{
+  "op": 0,
+  "d": {
+    "heartbeatInterval": 41250
+  },
+  "s": null,
+  "t": null
+}
+```
+
+## HEARTBEAT (op 4) {#heartbeat-op-4}
+
+Sende alle `heartbeatInterval` Millisekunden einen Heartbeat (standardmäßig 41250). `d` ist die letzte empfangene
+Sequenznummer oder `null`. Der Server beantwortet jeden Heartbeat mit HEARTBEAT_ACK (op 5). Bist du identifiziert und
+kommt 1,5 × `heartbeatInterval` lang kein Heartbeat, schließt der Server die Verbindung mit `4008`; die Session bleibt
+fortsetzbar.
+
+```json
+{
+  "op": 4,
+  "d": 42
+}
+```
+
+- **`d`** ist eine Ganzzahl ≥ 0, `null` oder fehlt – alles andere schließt die Verbindung mit `4002` ("Invalid
+  HEARTBEAT payload").
+- **Vor IDENTIFY** werden Heartbeats ebenfalls beantwortet, zählen aber nicht: Die Zeit für IDENTIFY läuft trotzdem.
+- **Der Timeout** wird alle 5 Sekunden geprüft, `4008` kann also bis zu 5 Sekunden nach 1,5 × `heartbeatInterval`
+  kommen.
+- **Verpasste Events:** Zeigt ein Heartbeat, dass deine Session Events bekommen hat, die diese Verbindung nie gesehen
+  hat – z. B. weil eine Nachricht zwischen zwei Gateway-Instanzen verloren ging –, werden sie direkt nach dem
+  HEARTBEAT_ACK in Reihenfolge gesendet.
+
+Ein HEARTBEAT_ACK hat keine Daten:
+
+```json
+{
+  "op": 5,
+  "d": null,
+  "s": null,
+  "t": null
+}
+```
+
+Kommt kein HEARTBEAT_ACK, bevor dein nächster Heartbeat fällig ist, ist die Verbindung tot: Schließe sie (z. B. mit
+`4000`), verbinde dich erneut und mach RESUME.
+
+## RESUME (op 2) {#resume-op-2}
+
+Bricht die Verbindung ab, verbinde dich erneut mit derselben URL und sende RESUME statt IDENTIFY. Der Server liefert
+jedes verpasste Event in Reihenfolge mit seinem ursprünglichen `s` nach, danach `RESUMED`.
+
+```json
+{
+  "op": 2,
+  "d": {
+    "clientId": "…",
+    "clientSecret": "…",
+    "sessionId": "2b6c3e64-…",
+    "seq": 42
+  }
+}
+```
+
+| Feld           | Typ     | Beschreibung                                                        |
+|----------------|---------|---------------------------------------------------------------------|
+| `clientId`     | string  | Client-ID deiner Twitch-Anwendung – dieselbe wie in IDENTIFY        |
+| `clientSecret` | string  | Client Secret deiner Twitch-Anwendung                               |
+| `sessionId`    | string  | `sessionId` aus [READY](/de/eventsub-gateway/reference/ready) (eine UUID) |
+| `seq`          | integer | Die letzte empfangene Sequenznummer, `0`, wenn keine                |
+
+Für `clientId` und `clientSecret` gelten dieselben Regeln wie bei
+[IDENTIFY](/de/eventsub-gateway/reference/identify#field-rules); ein Feld, das sie verletzt, eine `sessionId`, die keine
+UUID ist, oder ein negatives `seq` schließen die Verbindung mit `4002` ("Invalid RESUME payload"). Die Session behält
+alles, was IDENTIFY gesetzt hat: `events` und `shard`.
+
+`seq` ist die letzte empfangene Sequenznummer (`0`, wenn keine). Eine Session bleibt standardmäßig 2 Minuten nach dem
+Schließen ihrer Verbindung fortsetzbar, auch über Neustarts des Gateways hinweg. Der Server behält standardmäßig die
+letzten 500 Events pro Session; hast du mehr verpasst oder ist die Session abgelaufen, bekommst du INVALID_SESSION.
+Hängt die Session noch an einer anderen Verbindung, wird diese mit `4011` geschlossen. (Siehe
+`GATEWAY_RESUME_TIMEOUT` und `GATEWAY_REPLAY_BUFFER_SIZE` in der
+[Konfiguration](/de/eventsub-gateway/configuration/variables#websocket-gateway).) Wie bei IDENTIFY schließen falsche
+Zugangsdaten die Verbindung mit `4004`, und ein Ausfall von Twitch wird mit INVALID_SESSION "Twitch is unavailable, try
+again later" beantwortet.
+
+Wozu RESUME führen kann:
+
+| Situation                                                     | Antwort                                                                                   |
+|---------------------------------------------------------------|-------------------------------------------------------------------------------------------|
+| Die Session existiert und jedes verpasste Event ist noch gepuffert | Die verpassten Events mit ihrem `s`, dann `RESUMED` (`d`: `sessionId`, `replayed`, `accessToken`) |
+| `seq` ist höher als das letzte `s`, das die Session gesendet hat | Mit `4006` geschlossen – die Session endet, erneut IDENTIFY                             |
+| Die Session ist abgelaufen oder hat nie existiert             | INVALID_SESSION "Session not found or expired, IDENTIFY again"                            |
+| Du hast mehr Events verpasst, als der Buffer fasst            | INVALID_SESSION "Too many missed events to resume, IDENTIFY again"                        |
+| Die Session hängt noch an einer anderen Verbindung            | Diese Verbindung wird mit `4011` geschlossen, diese hier bekommt die Session              |
+
+Events, die während des RESUME passieren, gehen nicht verloren: Sie folgen dem Nachliefern in Reihenfolge, ohne
+Lücken. Die Felder von `RESUMED`: [Events](/de/eventsub-gateway/reference/events#gateway-events).
+
+## RECONNECT (op 6) {#reconnect-op-6}
+
+Direkt nach RECONNECT schließt der Server die Verbindung – verbinde dich erneut und mach RESUME:
+
+- `1012`: Das Gateway startet gleich neu.
+- `4012`: Nur deine Verbindungen sollen sich neu verbinden. Das Gateway speichert dein Client Secret nie, also kann nur
+  ein IDENTIFY oder RESUME das App Access Token erneuern (Twitchs gelten etwa 60 Tage). Einen Tag vor dem Ablauf
+  bekommt eine noch offene Verbindung RECONNECT; das RESUME erneuert das Token, und `RESUMED` trägt das neue
+  `accessToken` – nutze ab da dieses statt dem aus READY.
+
+## INVALID_SESSION (op 7) {#invalid_session-op-7}
+
+```json
+{
+  "op": 7,
+  "d": {
+    "resumable": false,
+    "message": "Twitch is unavailable, try again later"
+  },
+  "s": null,
+  "t": null
+}
+```
+
+Der Server sendet das, wenn IDENTIFY oder RESUME nicht geklappt hat. `resumable` ist derzeit immer `false`. Die
+Verbindung bleibt offen, und die Zeit für IDENTIFY (standardmäßig 30 Sekunden) beginnt neu – warte 1–5 Sekunden und
+sende ein neues IDENTIFY.
+
+| Feld        | Typ     | Beschreibung                                         |
+|-------------|---------|------------------------------------------------------|
+| `resumable` | boolean | Ob RESUME noch klappen kann – immer `false`          |
+| `message`   | string  | Warum                                                |
+
+Jede `message`, die das Gateway sendet:
+
+| Nach             | `message`                                                         | Ursache                                                       |
+|------------------|-------------------------------------------------------------------|---------------------------------------------------------------|
+| RESUME           | `Session not found or expired, IDENTIFY again`                    | Die Session ist abgelaufen, oder die `sessionId` ist unbekannt |
+| RESUME           | `Too many missed events to resume, IDENTIFY again`                | Der Replay-Buffer reicht nicht mehr bis zu deinem `seq` zurück |
+| IDENTIFY         | `Could not set up EventSub for this application, try again later` | Der Conduit oder die Subscriptions ließen sich nicht einrichten |
+| IDENTIFY, RESUME | `Twitch is unavailable, try again later`                          | Twitch war zum Prüfen deiner Zugangsdaten nicht erreichbar    |
+| IDENTIFY, RESUME | `Service temporarily unavailable, try again later`                | Der eigene Speicher des Gateways (Redis) ist ausgefallen      |
+
+Verwirf die alte `sessionId` und das letzte `s` – das neue IDENTIFY startet eine neue Session mit neuen
+Sequenznummern. Events dazwischen werden nicht nachgeliefert.

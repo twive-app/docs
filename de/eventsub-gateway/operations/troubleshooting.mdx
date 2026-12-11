@@ -1,0 +1,145 @@
+---
+title: "Fehlerbehebung"
+description: "Das Gateway startet nicht, Clients werden geschlossen, Events kommen nicht an – und die Log-Meldungen, die du kennen solltest."
+icon: "screwdriver-wrench"
+---
+
+import SelfHostedOnly from "/snippets/de/eventsub-gateway/self-hosted-only.mdx";
+
+<SelfHostedOnly />
+
+Fang mit dem Log an (`docker compose logs eventsub-gateway`, `journalctl -u eventsub-gateway`, die Konsole des Panels)
+und mit `GET /health` – die meisten Probleme nennen sich dort selbst. Für mehr Details schalte `LOG_DEBUG=true` ein
+(mit `compose.yml` in [`compose.yml`](/de/eventsub-gateway/self-hosting/docker-compose#configuration-in-compose-yml)).
+
+## Das Gateway startet nicht {#the-gateway-doesnt-start}
+
+Es beendet sich mit Code 1 und nennt den Grund:
+
+| Meldung                                                                  | Was tun                                                                                                      |
+|--------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------|
+| `Invalid environment variables – …` / `The configuration is invalid – …` | Korrigiere jede Variable, die die Meldung nennt – siehe [Fehler beim Start](/de/eventsub-gateway/configuration/variables#errors-on-startup) |
+| `Could not start the HTTP server` / `Could not start the WebSocket server` | `SERVER_PORT` oder `GATEWAY_PORT` ist belegt (eine andere Instanz auf demselben Host?), oder die Bind-Adresse existiert nicht |
+| `Another gateway version runs on this Redis database, stop it first`     | Listet die laufenden Instanzen mit einem anderen Cluster-Protokoll – stoppe sie, siehe [Aktualisieren](/de/eventsub-gateway/operations/updating) |
+| `The data in this Redis database is from another gateway version`        | Die Daten stammen von einer Version mit einem anderen Cluster-Protokoll – siehe die Release Notes der gestarteten Version |
+
+Zeigt `docker compose ps` das Gateway als `restarting`, beendet es sich direkt nach dem Start – das Log des letzten
+Versuchs sagt, warum. Ohne Redis stoppt das Gateway nicht: Es startet und loggt `REDIS | Connection failed` und
+`Reconnecting`, bis Redis antwortet (siehe [Redis](/de/eventsub-gateway/configuration/redis#connection)).
+
+## `GET /health` antwortet mit `503` {#get-health-answers-503}
+
+`"status": "degraded"` – die `checks` sagen, welcher Teil fehlschlägt:
+
+- **`"redis": {"ok": false}`** – Redis beantwortet ein `PING` nicht innerhalb von 1 Sekunde. Das Log zeigt
+  `REDIS | Connection lost` mit dem Grund; prüfe, ob Redis läuft, und die `REDIS_*`-Variablen. Was das Gateway in der
+  Zeit macht: [solange Redis nicht erreichbar ist](/de/eventsub-gateway/configuration/redis#while-redis-is-unreachable).
+- **`"gateway": {"ok": false}`** – der WebSocket-Server lauscht nicht, z. B. während er herunterfährt.
+
+Ein `502` oder `504` kommt dagegen von deinem Reverse Proxy – siehe
+[den Proxy prüfen](/de/eventsub-gateway/self-hosting/reverse-proxy#check-the-proxy).
+
+## Clients werden geschlossen {#clients-are-closed}
+
+Der Close Code und seine Begründung sagen, warum – alle stehen unter [Close Codes](/de/eventsub-gateway/reference/close-codes).
+Die, die von der Einrichtung des Gateways kommen:
+
+| Code   | Begründung                                                                                 | Ursache und Lösung                                                                                                                                                              |
+|--------|--------------------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `4004` | `Invalid clientId or clientSecret`                                                         | Client-ID/Secret der App aus der Twitch Developer Console (nicht das Webhook-Secret)                                                                                            |
+| `4004` | `Invalid botUserId`                                                                        | Kein Twitch-Nutzer mit dieser ID                                                                                                                                                |
+| `4007` | `Too many connections from your address`                                                   | Mehr als `GATEWAY_MAX_CONNECTIONS_PER_IP` – sind alle Clients auf einmal betroffen, fehlt wahrscheinlich `TRUSTED_PROXIES` (das Log zeigt für jede Verbindung die Adresse des Proxys) |
+| `4007` | `Too many connections, try again later`                                                    | `GATEWAY_MAX_CONNECTIONS` dieser Instanz erreicht                                                                                                                               |
+| `4007` | `Too many failed authentication attempts, try again later`                                | Zu oft falsche Zugangsdaten von dieser Adresse – das Log zeigt einmal pro Adresse und Zeitfenster `Too many failed authentications, address blocked`                            |
+| `4008` | `Heartbeat timed out`                                                                      | Der Client hat innerhalb von 1,5 × `GATEWAY_HEARTBEAT_INTERVAL` keinen HEARTBEAT gesendet                                                                                       |
+| `4000` | `Client too slow, RESUME`                                                                  | Der Client liest langsamer, als Events ankommen – das Log zeigt `Client reads too slowly, closing (4000)`                                                                       |
+| `1012` | `Gateway is restarting, please resume`                                                     | Das Gateway ist heruntergefahren – normal bei einem Update oder Neustart                                                                                                        |
+
+Ist Twitch nicht erreichbar, bekommen Clients statt eines Schließens INVALID_SESSION "Twitch is unavailable, try again
+later".
+
+## Events kommen nicht an {#events-dont-arrive}
+
+Geh diese Liste durch – die Anfragen brauchen ein App Access Token:
+
+```bash
+TOKEN=$(curl -s -X POST https://id.twitch.tv/oauth2/token \
+  -d "client_id=$CLIENT_ID" \
+  -d "client_secret=$CLIENT_SECRET" \
+  -d "grant_type=client_credentials" | jq -r .access_token)
+H=(-H "Authorization: Bearer $TOKEN")
+H+=(-H "Client-Id: $CLIENT_ID")
+```
+
+<Steps>
+  <Step title="Subscription">
+    `curl "${H[@]}" "https://api.twitch.tv/helix/eventsub/subscriptions?user_id=<user id>"` – existiert sie, ist ihr
+    `status` `enabled`, und ist `transport.conduit_id` der Conduit aus READY (`application.conduitId`)?
+  </Step>
+
+  <Step title="Shard">
+    `curl "${H[@]}" "https://api.twitch.tv/helix/eventsub/conduits/shards?conduit_id=<conduit id>"` – ist er `enabled`,
+    und ist `transport.callback` deine `TWITCH_WEBHOOK_CALLBACK_URL` mit `?client_id=<client id>`? Solange ein Client
+    der App verbunden ist, prüft das Gateway den Shard alle 5 Minuten und schreibt einen deaktivierten neu (z. B.
+    nachdem der Callback nicht erreichbar war): `Shard pointed to the webhook again, waiting for Twitch to verify it`,
+    bei der nächsten Prüfung dann `Shard verified by Twitch, delivers to the webhook again`. Kann Twitch ihn nicht
+    verifizieren, loggt die nächste Prüfung `Twitch can't verify the webhook` – ein anderes `TWITCH_WEBHOOK_SECRET`
+    oder ein Callback, den Twitch nicht erreicht.
+  </Step>
+
+  <Step title="Webhook">
+    Mit `LOG_DEBUG=true` loggt das Gateway jede Benachrichtigung, die es empfängt. `invalid signature` heißt ein anderes
+    Secret (siehe [Webhook-Secret](/de/eventsub-gateway/self-hosting/docker-compose#webhook-secret)); Nachrichten, die
+    älter als 10 Minuten sind, und Duplikate werden ebenfalls mit einer Log-Zeile verworfen. Gar nichts: Twitch
+    erreicht deinen Callback nicht – prüfe DNS, TLS und den Proxy.
+  </Step>
+
+  <Step title="Filter">
+    Eine Session, die in IDENTIFY `events` gesendet hat, empfängt nur diese Events; für eine App, die
+    `subscriptionTypes` gesendet hat, werden nur diese Typen für ihre Nutzer abonniert
+    (`application.subscriptionTypes` in READY). Siehe
+    [`subscriptionTypes` oder `events`?](/de/eventsub-gateway/guides/identify-and-filters#subscriptiontypes-or-events)
+  </Step>
+
+  <Step title="Scopes">
+    Hat der Nutzer deine App mit dem Scope autorisiert, den das Event braucht?
+    `curl "${H[@]}" "https://api.twitch.tv/helix/authorization/users?user_id=<user id>"` listet die gewährten Scopes.
+    Nutzer, die die App autorisiert haben, bevor sie sich mit dem Gateway verbunden hat, müssen erneut autorisieren
+    ([eine App verbinden](/de/eventsub-gateway/overview#connect-an-app)).
+  </Step>
+</Steps>
+
+## Das Subscription-Limit {#the-subscription-limit}
+
+`Subscription limit almost reached (≥ 80 %)` und `Subscription limit reached, new subscriptions fail` (mit
+`cost=<total>/<max>`) betreffen die App, nicht das Gateway: Twitch begrenzt die Kosten der Subscriptions jeder App.
+Neue Subscriptions schlagen dann mit [`SUBSCRIPTION_FAILED`](/de/eventsub-gateway/reference/events#subscription_failed)
+fehl. Die App muss öffentliche Subscriptions aufgeben, die sie nicht mehr braucht, oder Subscriptions, die sie woanders
+mit derselben Client-ID angelegt hat
+([`DELETE /twitch/subscriptions`](/de/eventsub-gateway/reference/http-api/einen-kanal-abbestellen)) – wie die Kosten
+gezählt werden, steht unter [Überwachung](/de/eventsub-gateway/operations/monitoring#health).
+
+## Log-Meldungen {#log-messages}
+
+Warnungen und Fehler, die du kennen solltest, nach Modul. Sich wiederholende werden höchstens alle 30 Sekunden
+geschrieben (siehe [Logs](/de/eventsub-gateway/operations/monitoring#logs)).
+
+| Meldung                                                                                     | Bedeutung und was tun                                                                                                                   |
+|---------------------------------------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------|
+| `WEBHOOK` `Rejected: invalid signature (403) – TWITCH_WEBHOOK_SECRET changed?`              | Twitch hat mit einem anderen Secret signiert – der Shard der App hat bis zu ihrem nächsten IDENTIFY noch das alte, siehe [Webhook-Secret](/de/eventsub-gateway/self-hosting/docker-compose#webhook-secret) |
+| `WEBHOOK` `Rejected: EventSub headers missing (403)`                                        | Eine Anfrage, die nicht von Twitch kommt – oder ein Proxy, der Header verwirft                                                          |
+| `WEBHOOK` `Dropped: older than 10 minutes`                                                  | Twitch hat eine Nachricht zu lange wiederholt, oder die Uhr des Servers geht falsch                                                     |
+| `CONDUIT` `Twitch can't verify the webhook – …`                                             | Twitch erreicht `TWITCH_WEBHOOK_CALLBACK_URL` nicht über HTTPS, oder das Secret weicht ab                                               |
+| `CONDUIT` `Twitch rejected the shard`                                                       | Twitch hat die Callback-URL abgelehnt – der `reason` sagt, warum                                                                        |
+| `CONDUIT` `Could not delete, delete it manually`                                            | Ein Conduit der App ist bei Twitch übrig – lösche ihn mit dem Token der App (Helix `DELETE /eventsub/conduits`)                          |
+| `CONDUIT` `Deleted at Twitch while clients were connected, setting up a new one`            | Jemand hat den Conduit gelöscht (z. B. mit dem Token der App) – das Gateway richtet einen neuen ein und abonniert alle erneut            |
+| `EVENTSUB` `Twitch removed a subscription version the gateway uses – update the gateway`    | Twitch hat eine EventSub-Version abgeschaltet – [aktualisiere](/de/eventsub-gateway/operations/updating) auf ein Release, das die neue nutzt |
+| `EVENTSUB` `Subscribe postponed: Twitch's rate limit`                                       | Der Request-Bucket der App ist leer – die Subscription wird verschoben, nicht abgebrochen, siehe [Twitchs Rate Limit](/de/eventsub-gateway/configuration/limits#twitchs-rate-limit) |
+| `HTTP` `Twitch rate limit reached, waiting for the reset`                                   | Twitch hat mit `429` geantwortet – etwas anderes nutzt den Bucket der App mit; denk über `TWITCH_RATE_LIMIT_SHARE` nach                 |
+| `AUTH` `No valid app access token until the next IDENTIFY`                                  | Das Token der App ist abgelaufen, ohne dass ein Client es erneuert hat – Hintergrundarbeit für die App (z. B. ein neuer Grant) wird übersprungen, bis sich ein Client wieder identifiziert |
+| `APP` `Bot user keeps changing – clients with different botUserIds?`                        | Die Clients der App senden verschiedene `botUserId`s – gib allen dieselbe, siehe [IDENTIFY und Filter](/de/eventsub-gateway/guides/identify-and-filters) |
+| `APP` `Inactive, conduit left to expire at Twitch (no valid token)`                         | Siehe [inaktive Apps](/de/eventsub-gateway/configuration/limits#inactive-apps) – Twitch löscht den Conduit selbst                        |
+| `CLUSTER` `Lock lost while its task still runs`                                             | Der Lock ist abgelaufen, bevor er erneuert werden konnte (z. B. weil Redis nicht erreichbar war) – eine andere Instanz kann in der Zeit dieselbe Arbeit machen |
+| `REDIS` `Connection lost` / `Reconnecting`                                                  | Siehe [Redis-Verbindung](/de/eventsub-gateway/configuration/redis#connection)                                                           |
+| `HEALTH` `Health push failed`                                                               | Der Push-Monitor ist nicht erreichbar oder antwortet mit einem Fehler – prüfe `HEALTH_PUSH_URL`                                         |
+| `SYSTEM` `Uncaught exception, shutting down`                                                | Ein Bug – das Gateway beendet sich mit `1`, und Docker oder systemd starten es neu. Bitte [melde ihn](/de/eventsub-gateway/getting-help) mit dem Log |

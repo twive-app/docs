@@ -1,0 +1,152 @@
+---
+title: "Ohne Docker"
+description: "Die eigenständige Programmdatei für Linux als systemd-Dienst betreiben."
+icon: "linux"
+---
+
+import SelfHostedOnly from "/snippets/de/eventsub-gateway/self-hosted-only.mdx";
+
+<SelfHostedOnly />
+
+Jedes [Release](https://github.com/twive-app/eventsub-gateway/releases) hat eigenständige Programmdateien für Linux
+(glibc): `eventsub-gateway-linux-x64` und `eventsub-gateway-linux-arm64`, dazu `checksum.txt`. Sie brauchen keine
+Bun-Installation.
+
+<Steps>
+  <Step title="Programmdatei herunterladen und prüfen">
+    ```bash
+    VERSION=v1.2.3   # das Release, das du willst
+    REPO=https://github.com/twive-app/eventsub-gateway
+    DL=$REPO/releases/download/$VERSION
+    curl -fsSLO "$DL/eventsub-gateway-linux-x64"
+    curl -fsSLO "$DL/checksum.txt"
+    sha256sum --check --ignore-missing checksum.txt
+    sudo install -m 755 eventsub-gateway-linux-x64 \
+      /usr/local/bin/eventsub-gateway
+    eventsub-gateway --version
+    ```
+
+    <Note>
+      Die Prüfsumme zeigt nur, dass der Download vollständig ist. Dass die Programmdatei von unserem Release-Workflow
+      aus dem getaggten Quellcode gebaut wurde, zeigt ihre signierte Build-Provenienz – mit der
+      [GitHub CLI](https://cli.github.com): `gh attestation verify eventsub-gateway-linux-x64 --owner twive-app`.
+      Dasselbe funktioniert für Images:
+      `gh attestation verify oci://ghcr.io/twive-app/eventsub-gateway:v1.2.3 --owner twive-app`; jedes Image trägt
+      außerdem eine SBOM (`docker buildx imagetools inspect ghcr.io/twive-app/eventsub-gateway:v1.2.3 --format '{{json .SBOM}}'`).
+    </Note>
+  </Step>
+
+  <Step title="Redis">
+    Z. B. das `redis-server` der Distribution (≥ 7.2) mit `appendonly yes` in seiner Konfiguration – siehe
+    [Redis](/de/eventsub-gateway/configuration/redis).
+  </Step>
+
+  <Step title="Systemnutzer und Konfiguration">
+    Dann ein Systemnutzer und die Konfiguration (dieselben Variablen wie
+    [`.env.example`](https://github.com/twive-app/eventsub-gateway/blob/main/.env.example), siehe
+    [Variablen](/de/eventsub-gateway/configuration/variables)):
+
+    ```bash
+    sudo useradd --system --no-create-home \
+      --shell /usr/sbin/nologin twive
+    # .env: .env.example mit ausgefülltem Block REQUIRED
+    sudo install -m 600 .env /etc/eventsub-gateway.env
+    ```
+
+    Der Block `REQUIRED` braucht ein [Webhook-Secret](/de/eventsub-gateway/self-hosting/docker-compose#webhook-secret).
+  </Step>
+
+  <Step title="systemd-Unit">
+    `/etc/systemd/system/eventsub-gateway.service`:
+
+    ```ini
+    [Unit]
+    Description=EventSub Gateway
+    After=network-online.target redis-server.service
+    Wants=network-online.target
+
+    [Service]
+    User=twive
+    Group=twive
+    EnvironmentFile=/etc/eventsub-gateway.env
+    ExecStart=/usr/local/bin/eventsub-gateway
+    Restart=on-failure
+    RestartSec=5
+    KillSignal=SIGTERM
+    TimeoutStopSec=15
+    NoNewPrivileges=true
+
+    [Install]
+    WantedBy=multi-user.target
+    ```
+  </Step>
+
+  <Step title="Starten">
+    ```bash
+    sudo systemctl daemon-reload
+    sudo systemctl enable --now eventsub-gateway
+    journalctl -u eventsub-gateway -f
+    ```
+
+    Dann stell es hinter deinen [Reverse Proxy](/de/eventsub-gateway/self-hosting/reverse-proxy) und
+    [prüfe, dass alles funktioniert](/de/eventsub-gateway/self-hosting/docker-compose#check-that-everything-works).
+  </Step>
+</Steps>
+
+## Befehle {#commands}
+
+Die Programmdatei kennt drei Aufrufe:
+
+| Befehl                         | Macht                                                                                                    |
+|--------------------------------|----------------------------------------------------------------------------------------------------------|
+| `eventsub-gateway`             | Startet das Gateway                                                                                      |
+| `eventsub-gateway --version`   | Gibt die Version aus und beendet sich                                                                    |
+| `eventsub-gateway healthcheck` | Fragt `GET /health` des laufenden Gateways ab – Exit-Code `0`, wenn es innerhalb von 3 Sekunden mit `200` antwortet, sonst `1` |
+
+Alles andere beendet sich mit `1` und `Usage: gateway [healthcheck | --version]`.
+
+`healthcheck` liest nur `SERVER_HOST` und `SERVER_PORT` aus der Umgebung (Standard `0.0.0.0:3000`; eine
+Wildcard-Adresse wird zu `127.0.0.1`) und lädt sonst nichts vom Gateway. Bei einem Fehler gibt es den Grund aus –
+`GET /health answered 503` oder `Health check failed: <reason>`. Für eine Instanz auf einem anderen Port gib ihn mit:
+
+```bash
+SERVER_PORT=3002 eventsub-gateway healthcheck \
+  && echo healthy
+```
+
+Die [Konfiguration](/de/eventsub-gateway/configuration/variables) wird beim Start gelesen: Nach einer Änderung an
+`/etc/eventsub-gateway.env` führe `sudo systemctl restart eventsub-gateway` aus. Was ein Stopp macht:
+[Starten und Stoppen](/de/eventsub-gateway/self-hosting/requirements#starting-and-stopping) – das `TimeoutStopSec=15`
+der Unit lässt ihm genug Zeit.
+
+## Mehrere Instanzen ohne Docker {#several-instances-without-docker}
+
+Auf einem Host braucht jede Instanz ihre eigenen Ports. Eine Template-Unit betreibt sie nebeneinander: Die gemeinsame
+Konfiguration bleibt in `/etc/eventsub-gateway.env`, jede Instanz ergänzt ihre Ports in einer eigenen Datei (Werte dort
+haben Vorrang). `/etc/systemd/system/eventsub-gateway@.service` – die Unit von oben mit diesen geänderten Zeilen:
+
+```ini
+[Unit]
+Description=EventSub Gateway (instance %i)
+
+[Service]
+EnvironmentFile=/etc/eventsub-gateway.env
+EnvironmentFile=/etc/eventsub-gateway-%i.env
+```
+
+```bash
+printf 'SERVER_PORT=3000\nGATEWAY_PORT=3001\n' \
+  | sudo tee /etc/eventsub-gateway-1.env
+printf 'SERVER_PORT=3002\nGATEWAY_PORT=3003\n' \
+  | sudo tee /etc/eventsub-gateway-2.env
+sudo systemctl daemon-reload
+sudo systemctl enable --now \
+  eventsub-gateway@1 eventsub-gateway@2
+journalctl -u 'eventsub-gateway@*' -f
+```
+
+Stell alle Ports mit mehreren Upstreams hinter deinen Reverse Proxy – die Beispiele für Caddy und Nginx unter
+[mehrere Instanzen im Panel](/de/eventsub-gateway/self-hosting/pelican#several-instances-in-the-panel) funktionieren
+genauso. Auf mehreren Hosts betreibt jeder die einfache Unit von oben; sie teilen sich das Redis, das dann von allen
+erreichbar sein muss (mit Passwort und, außerhalb eines privaten Netzes, mit TLS). Wie die Instanzen zusammenarbeiten:
+[mehrere Instanzen](/de/eventsub-gateway/self-hosting/several-instances).
