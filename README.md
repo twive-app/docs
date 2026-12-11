@@ -44,17 +44,17 @@ npm run dev          # preview at http://localhost:3000
 npm run check        # mint validate, mint broken-links and the language check – before every pull request
 ```
 
-Every command, and how to make a change: the [Contributing Guide](.github/CONTRIBUTING.md).
+Every command and how to make a change: the [Contributing Guide](.github/CONTRIBUTING.md).
 
 ## Documentation
 
-| Document                                          | Content                                                                         |
-|---------------------------------------------------|---------------------------------------------------------------------------------|
-| [Contributing](.github/CONTRIBUTING.md)           | Setup, writing rules, commit rules, typical changes, pull requests              |
-| [Codebase](.github/CODEBASE.md)                   | Folders, navigation, design and where each page's facts come from               |
-| [Releasing](.github/RELEASING.md)                 | Publishing to docs.twive.app, workflows, one-time setup, open items (maintainers) |
-| [Security](.github/SECURITY.md)                   | Report vulnerabilities privately, not as an issue                               |
-| [Code of Conduct](.github/CODE_OF_CONDUCT.md)     | How we treat each other                                                         |
+| Document                                      | Content                                                                           |
+|-----------------------------------------------|-----------------------------------------------------------------------------------|
+| [Contributing](.github/CONTRIBUTING.md)       | Setup, writing rules, commit rules, typical changes, pull requests                |
+| [Codebase](.github/CODEBASE.md)               | Folders, navigation, design and where each page's facts come from                 |
+| [Releasing](.github/RELEASING.md)             | Publishing to docs.twive.app, workflows, one-time setup, open items (maintainers) |
+| [Security](.github/SECURITY.md)               | Report vulnerabilities privately, not as an issue                                 |
+| [Code of Conduct](.github/CODE_OF_CONDUCT.md) | How we treat each other                                                           |
 
 ## Contributing
 

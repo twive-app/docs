@@ -36,11 +36,11 @@ that tool version is released – the site must not describe behavior nobody can
 
 ## 3. Workflows
 
-| Workflow                    | Runs on                                           | Does                                                                         |
-|-----------------------------|---------------------------------------------------|------------------------------------------------------------------------------|
-| `ci.yml`                    | push to `main`/`dev`, pull requests, by hand      | the checks below                                                             |
+| Workflow                    | Runs on                                           | Does                                                                                             |
+|-----------------------------|---------------------------------------------------|--------------------------------------------------------------------------------------------------|
+| `ci.yml`                    | push to `main`/`dev`, pull requests, by hand      | the checks below                                                                                 |
 | `dependabot-auto-merge.yml` | pull requests of Dependabot                       | turns on auto-merge for minor and patch updates ([section 6](#6-once-before-the-site-goes-live)) |
-| `labels.yml`                | change of `.github/labels.yml` on `main`, by hand | creates and updates the repository labels                                    |
+| `labels.yml`                | change of `.github/labels.yml` on `main`, by hand | creates and updates the repository labels                                                        |
 
 ### Checks
 
