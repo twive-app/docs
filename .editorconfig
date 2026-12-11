@@ -1,0 +1,30 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+indent_style = space
+indent_size = 4
+tab_width = 4
+insert_final_newline = true
+trim_trailing_whitespace = true
+max_line_length = 120
+
+# docs.json, package.json
+[{*.json,*.jsonc}]
+indent_size = 4
+
+# GitHub workflows, issue forms, Dependabot, labels, openapi.yaml
+[{*.yml,*.yaml}]
+indent_size = 2
+
+# Pages, README, .github/, skills – trailing double spaces are line breaks in Markdown
+[{*.md,*.mdx}]
+trim_trailing_whitespace = false
+
+# Generated – never formatted by hand
+[images/diagrams/**.svg]
+indent_size = unset
+insert_final_newline = unset
+trim_trailing_whitespace = unset
+max_line_length = unset
