@@ -3,8 +3,7 @@
 Welcome to the **twive docs**, the documentation of *[twive.app](https://twive.app)* at
 [docs.twive.app](https://docs.twive.app)! Thanks for wanting to help.
 
-The site documents every open-source twive tool – today the
-[EventSub Gateway](https://github.com/twive-app/eventsub-gateway). It is built with [Mintlify](https://mintlify.com):
+The site documents every open-source twive tool. It is built with [Mintlify](https://mintlify.com):
 the pages are MDX files, `docs.json` holds the configuration and the navigation, and Mintlify publishes the `main`
 branch. To run it locally you need Node.js and nothing else.
 
@@ -26,15 +25,15 @@ Please follow our [Code of Conduct](https://github.com/twive-app/docs/blob/main/
 
 ## Ways to contribute
 
-| You want to …                           | Do this                                                                                                                                                                                  |
-|-----------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| report something wrong on a page        | open a [content issue](https://github.com/twive-app/docs/issues/new?template=content_issue.yml) – the page, what it says and what is right                                              |
-| suggest a page or a better explanation  | open a [page request](https://github.com/twive-app/docs/issues/new?template=page_request.yml) – what you were looking for first, then your idea                                          |
-| report a bug in a tool                  | open an issue in the tool's repository, e.g. the [EventSub Gateway](https://github.com/twive-app/eventsub-gateway/issues/new/choose)                                                    |
-| fix or write something yourself         | [make a change](#make-a-change-step-by-step) and open a pull request                                                                                                                     |
-| find something to work on               | look for issues labeled [`good first issue`](https://github.com/twive-app/docs/labels/good%20first%20issue) or [`help wanted`](https://github.com/twive-app/docs/labels/help%20wanted) |
-| help without writing                    | review open pull requests, or follow a guide step by step and tell us where you got stuck                                                                                                |
-| report a security issue                 | **don't open an issue** – follow the [Security Policy](https://github.com/twive-app/docs/blob/main/.github/SECURITY.md)                                                                 |
+| You want to …                          | Do this                                                                                                                                                                                |
+|----------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| report something wrong on a page       | open a [content issue](https://github.com/twive-app/docs/issues/new?template=content_issue.yml) – the page, what it says and what is right                                             |
+| suggest a page or a better explanation | open a [page request](https://github.com/twive-app/docs/issues/new?template=page_request.yml) – what you were looking for first, then your idea                                        |
+| report a bug in a tool                 | open an issue in the tool's repository, e.g. the [EventSub Gateway](https://github.com/twive-app/eventsub-gateway/issues/new/choose)                                                   |
+| fix or write something yourself        | [make a change](#make-a-change-step-by-step) and open a pull request                                                                                                                   |
+| find something to work on              | look for issues labeled [`good first issue`](https://github.com/twive-app/docs/labels/good%20first%20issue) or [`help wanted`](https://github.com/twive-app/docs/labels/help%20wanted) |
+| help without writing                   | review open pull requests, or follow a guide step by step and tell us where you got stuck                                                                                              |
+| report a security issue                | **don't open an issue** – follow the [Security Policy](https://github.com/twive-app/docs/blob/main/.github/SECURITY.md)                                                                |
 
 For larger changes (a new group, a restructured tab, a new tool) please open a page request first, so we can agree on
 the approach before you spend time on it.
@@ -70,15 +69,15 @@ git clone https://github.com/twive-app/eventsub-gateway.git ../eventsub-gateway
 
 **Commands:**
 
-| Command                                         | What it does                                                                          |
-|-------------------------------------------------|---------------------------------------------------------------------------------------|
-| `npm run dev`                                   | starts the preview (`mint dev`) at `http://localhost:3000`                            |
-| `npm run validate`                              | strict build: every page, `docs.json` and the OpenAPI document (`mint validate`)      |
-| `npm run broken-links`                          | internal links, their anchors and the redirects (`mint broken-links`)                 |
-| `npm run languages`                             | English and German pages match: pages, anchors, code blocks                           |
-| `npm run check`                                 | all three – must pass before every pull request                                       |
+| Command                                        | What it does                                                                                          |
+|------------------------------------------------|-------------------------------------------------------------------------------------------------------|
+| `npm run dev`                                  | starts the preview (`mint dev`) at `http://localhost:3000`                                            |
+| `npm run validate`                             | strict build: every page, `docs.json` and the OpenAPI document (`mint validate`)                      |
+| `npm run broken-links`                         | internal links, their anchors and the redirects (`mint broken-links`)                                 |
+| `npm run languages`                            | English and German pages match: pages, anchors, code blocks                                           |
+| `npm run check`                                | all three – must pass before every pull request                                                       |
 | `npm run diagrams -- <Bold.otf> <Regular.otf>` | rebuilds the diagrams in `images/diagrams/` and `de/` (see [diagrams](#adding-or-changing-a-diagram)) |
-| `npm run lint:commits`                          | checks your commit messages since `origin/dev`                                        |
+| `npm run lint:commits`                         | checks your commit messages since `origin/dev`                                                        |
 
 ## Make a change, step by step
 
@@ -114,7 +113,7 @@ git clone https://github.com/twive-app/eventsub-gateway.git ../eventsub-gateway
   advice, no marketing. German: "du", the same style.
 - **Never invent facts.** Document only what the tool's repository says. If something is missing, ask in the tool's
   repository or leave a `{/* TODO: … */}` comment.
-- **Guides explain, the reference lists.** Guides show how to do something, with examples, and link to the reference;
+- **Guides to explain, the reference lists.** Guides to show how to do something, with examples, and link to the reference;
   the reference holds fields, values and tables – complete, without long explanations – and links back. A fact lives in
   one place.
 - **One page per topic.** A page that grows several unrelated topics is split; a topic is not spread over pages.
@@ -150,14 +149,14 @@ Every commit follows the [conventional commits](https://www.conventionalcommits.
 <type>(<Scope>): <what you did>
 ```
 
-| Type                             | Use it when …                                                          |
-|----------------------------------|------------------------------------------------------------------------|
-| `docs`                           | you write or change pages – the most common type here                  |
-| `feat`                           | you add something to the site: a tab, a component, a setting          |
-| `fix`                            | you fix something broken: a link, a layout, a rendering problem        |
-| `style`                          | you change the look: `style.css`, colors, fonts, the logo, diagrams    |
-| `refactor`                       | you move or restructure pages without changing what they say           |
-| `build`, `ci`, `chore`, `revert` | dependencies and scripts, workflows, maintenance, a reverted commit    |
+| Type                             | Use it when …                                                       |
+|----------------------------------|---------------------------------------------------------------------|
+| `docs`                           | you write or change pages – the most common type here               |
+| `feat`                           | you add something to the site: a tab, a component, a setting        |
+| `fix`                            | you fix something broken: a link, a layout, a rendering problem     |
+| `style`                          | you change the look: `style.css`, colors, fonts, the logo, diagrams |
+| `refactor`                       | you move or restructure pages without changing what they say        |
+| `build`, `ci`, `chore`, `revert` | dependencies and scripts, workflows, maintenance, a reverted commit |
 
 - The **scope** is optional and in PascalCase – the area you changed, e.g. `EventSubGateway`, `Welcome`, `Navigation`,
   `Design`, `Diagrams`: `docs(EventSubGateway): describe the shard field`, `fix(Navigation): …`, `style(Design): …`.
@@ -239,13 +238,13 @@ reference) and a card on the Welcome page (`index.mdx`). Please open a page requ
 every session – what the site is, the commands and the hard rules. For the details, Claude reads the skill of the area
 it works in:
 
-| Skill               | Covers                                                                            |
-|---------------------|-----------------------------------------------------------------------------------|
-| `project-structure` | folders, file names, `docs.json` navigation, icons, adding a page or a tool       |
-| `writing-pages`     | language, guides vs. reference, tables, code examples, components, links, MDX     |
-| `sources-of-truth`  | which page follows which file of a tool, the example client, tool pull requests   |
+| Skill               | Covers                                                                                |
+|---------------------|---------------------------------------------------------------------------------------|
+| `project-structure` | folders, file names, `docs.json` navigation, icons, adding a page or a tool           |
+| `writing-pages`     | language, guides vs. reference, tables, code examples, components, links, MDX         |
+| `sources-of-truth`  | which page follows which file of a tool, the example client, tool pull requests       |
 | `design`            | theme, colors, `style.css`, fonts, logo, diagrams, no assistant, nothing from Discord |
-| `build-and-release` | commands, Node.js, the Mintlify CLI, workflows, Dependabot, publishing            |
+| `build-and-release` | commands, Node.js, the Mintlify CLI, workflows, Dependabot, publishing                |
 
 They live in [`.claude/skills/`](https://github.com/twive-app/docs/tree/main/.claude/skills) and hold the detailed rules
 that the [Codebase Structure](https://github.com/twive-app/docs/blob/main/.github/CODEBASE.md) summarizes – with another
