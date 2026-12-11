@@ -1,0 +1,148 @@
+---
+title: "Sharding"
+description: "Split the channels of one application over several processes."
+icon: "layer-group"
+---
+
+An application with very many channels can split them over several processes: every process sends
+[IDENTIFY](/eventsub-gateway/reference/identify) with its own `shard` – `[0, 3]`, `[1, 3]` and `[2, 3]` for three – and
+gets only the events of its channels. Every event of a channel goes to the same shard, in order. Which shard a channel
+belongs to is a fixed formula, so every process (and anything else of yours, e.g. a dashboard that wants to reach the
+bot of a channel) can work it out itself:
+
+```
+shard = channel user id % shard count
+```
+
+<img src="/images/diagrams/sharding.svg" alt="Sharding with three shards: each channel goes to the process whose shard is its user id modulo 3; events of no channel go to shard 0; a session without a shard gets every channel" />
+
+| Channel (user id) | With 3 shards     |
+|-------------------|-------------------|
+| `141981764`       | 141981764 % 3 = 2 |
+| `12826`           | 12826 % 3 = 1     |
+| `44322889`        | 44322889 % 3 = 1  |
+
+User ids are strings of digits that may exceed what a 64-bit float holds exactly – compute with integers (in JavaScript `BigInt`;
+a Python `int` is exact anyway):
+
+<CodeGroup dropdown>
+```js Shard of a channel
+const shardOf = (userId, shardCount) =>
+    Number(BigInt(userId) % BigInt(shardCount));
+```
+
+```python Shard of a channel
+def shard_of(user_id, shard_count):
+    return int(user_id) % shard_count
+```
+</CodeGroup>
+
+## When to shard
+
+Without `shard`, every session of your application gets the events of **every** channel. That is right for one
+process, and for several clients that want different events ([`events`](/eventsub-gateway/guides/identify-and-filters#subscriptiontypes-or-events)).
+Shard when one process can't keep up with all channels – e.g. a chat bot in thousands of channels – and the work of
+one channel doesn't need the others. Several processes without a shard would each get every channel and do the same
+work several times.
+
+## Start the shards
+
+Every process identifies with its own `[id, count]` – the same `count` for all, `id` from `0` to `count - 1`:
+
+```json
+{
+  "op": 1,
+  "d": {
+    "clientId": "…",
+    "clientSecret": "…",
+    "botUserId": "123456789",
+    "shard": [1, 3]
+  }
+}
+```
+
+`count` may be at most 256; anything but `0 ≤ id < count ≤ 256` closes the connection with `4013` ("Invalid shard
+[id, count]: needs 0 ≤ id < count ≤ 256"). `[0, 1]` is one shard with every channel.
+
+A simple way is to start the same program several times and give each one its shard from the environment:
+
+<CodeGroup dropdown>
+```js Shard from the environment
+const shard = [
+    Number(process.env.SHARD_ID),
+    Number(process.env.SHARD_COUNT),
+];
+// … and in IDENTIFY: {clientId, clientSecret, shard}
+```
+
+```python Shard from the environment
+shard = [
+    int(os.environ["SHARD_ID"]),
+    int(os.environ["SHARD_COUNT"]),
+]
+# … and in IDENTIFY: {…, "shard": shard}
+```
+</CodeGroup>
+
+```bash
+SHARD_ID=0 SHARD_COUNT=3 node bot.js &
+SHARD_ID=1 SHARD_COUNT=3 node bot.js &
+SHARD_ID=2 SHARD_COUNT=3 node bot.js &
+```
+
+With Python, start `python bot.py` instead of `node bot.js`.
+
+Each process is a session of its own: it heartbeats, RESUMEs after a disconnect and keeps its shard across the RESUME
+(see [sessions and resume](/eventsub-gateway/guides/sessions-and-resume)). Send the same `botUserId` and
+`subscriptionTypes` from all of them – both belong to the application, not to the shard (see
+[IDENTIFY and filters](/eventsub-gateway/guides/identify-and-filters)).
+
+<Note>
+  Every shard is one connection. Running many of them from one address counts against the gateway's connection limit
+  per address (100 by default, `GATEWAY_MAX_CONNECTIONS_PER_IP` – see
+  [connection limits](/eventsub-gateway/configuration/limits#connection-limits)).
+</Note>
+
+## The channel of an event
+
+The channel of an event is the user its subscription is for:
+
+| Event                                                   | Channel                                                                         |
+|---------------------------------------------------------|---------------------------------------------------------------------------------|
+| Channel and stream events                               | `broadcaster_user_id` of the subscription's condition                           |
+| `CHANNEL_RAID`                                          | `to_broadcaster_user_id` or `from_broadcaster_user_id` – the one you subscribed |
+| User events (`USER_UPDATE`, `USER_WHISPER_MESSAGE` …)   | `user_id` of the condition                                                      |
+| `USER_AUTHORIZATION_GRANT`, `USER_AUTHORIZATION_REVOKE` | `user_id` of the event                                                          |
+| `USER_SUBSCRIBED`                                       | `userId`                                                                        |
+| `SUBSCRIPTION_REVOKED`, `SUBSCRIPTION_FAILED`           | the user of the condition                                                       |
+| Events of no channel (e.g. extensions, drops)           | none – always shard 0                                                           |
+
+## What else to know
+
+- **READY** has the session's `shard`, and `authorizedUserIds` holds only the users of its channels. A user who
+  authorizes the application later arrives at their shard as `USER_AUTHORIZATION_GRANT` and `USER_SUBSCRIBED`.
+- **RESUME** keeps the shard of the session; a new shard needs a new IDENTIFY. The replay buffer only holds the
+  shard's events.
+- **`shard` and `events` work together:** the shard picks the channels, `events` the events of them.
+- **A shard without a connected session** buffers its events like any session waiting for RESUME – the other shards
+  don't take them over. A shard nobody identified with gets nothing: start every shard from `0` to `count - 1`. The
+  gateway counts such events as `events_unrouted` ([metrics](/eventsub-gateway/operations/monitoring#prometheus)).
+- **Sessions without `shard`** get every channel, next to the sharded ones – e.g. a monitoring service.
+- **Two sessions with the same shard** both get its events.
+
+## Change the number of shards
+
+Several counts may be used at once, so a new count works without a gap:
+
+<Steps>
+  <Step title="Start the new shards">
+    E.g. `[0, 6]` … `[5, 6]` next to the running `[0, 3]` … `[2, 3]`. Wait until every new one is READY.
+  </Step>
+  <Step title="Stop the old shards">
+    Close their connections with `1000` – their sessions end, nothing is buffered for them any more.
+  </Step>
+</Steps>
+
+In between, every event arrives twice – once at an old shard, once at a new one. If doing a thing twice hurts (e.g. a
+chat reply), let only one side act during the switch. A channel's new shard follows from the formula, so anything that
+needs to know where a channel lives can compute it.

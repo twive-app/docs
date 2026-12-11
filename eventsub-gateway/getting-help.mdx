@@ -1,0 +1,37 @@
+---
+title: "Getting help"
+description: "Where to report bugs of the EventSub Gateway, ask questions and report vulnerabilities."
+icon: "life-ring"
+---
+
+The EventSub Gateway lives in its own repository on GitHub – bugs, questions and ideas go to its issues.
+
+<Columns cols={1}>
+  <Card title="EventSub Gateway issues" icon="github" href="https://github.com/twive-app/eventsub-gateway/issues/new/choose">
+    Something doesn't work with the gateway? Please open an issue.
+  </Card>
+</Columns>
+
+## Before you open an issue
+
+- Go through [troubleshooting](/eventsub-gateway/operations/troubleshooting) – it covers a gateway that doesn't start,
+  clients that are closed, events that don't arrive and the log messages worth knowing. What a close code means is in
+  [close codes](/eventsub-gateway/reference/close-codes).
+- Self-hosted: add the version (`/health` or the start log), how you run it (Docker Compose, without Docker, Pelican;
+  one instance or several) and the log lines around the problem – without secrets.
+- Something wrong or missing on a page of this documentation? Open an issue there as well.
+
+## Security
+
+<Warning>
+  Report vulnerabilities privately, not as an issue – see the
+  [security policy of eventsub-gateway](https://github.com/twive-app/eventsub-gateway/blob/main/.github/SECURITY.md).
+</Warning>
+
+## Contributing
+
+Contributions are welcome! The
+[contributing guide of eventsub-gateway](https://github.com/twive-app/eventsub-gateway/blob/main/.github/CONTRIBUTING.md)
+has the details.
+
+{/* TODO: community channel (e.g. a chat server or discussions) – no URL in the sources yet. */}

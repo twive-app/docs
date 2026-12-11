@@ -1,0 +1,139 @@
+---
+title: "Updating"
+description: "Update the gateway – one instance or several –, pin a version, go back, and choose an image tag."
+icon: "cloud-arrow-down"
+---
+
+import SelfHostedOnly from "/snippets/eventsub-gateway/self-hosted-only.mdx";
+
+<SelfHostedOnly />
+
+## Updating
+
+<Tabs>
+  <Tab title="One instance">
+    ```bash
+    docker compose pull eventsub-gateway
+    docker compose up -d eventsub-gateway
+    ```
+
+    The old container gets SIGTERM: it sends RECONNECT to every client, keeps their sessions resumable in Redis and
+    exits within a few seconds. The clients connect to the new one, RESUME and get the events they missed – they are
+    offline for the few seconds in between. Without Docker: replace the executable and
+    `sudo systemctl restart eventsub-gateway`.
+  </Tab>
+  <Tab title="Several instances">
+    Update them one after another – each one's clients RESUME on the others meanwhile, nothing is missed. A stopping
+    instance accepts no new connections, so the load balancer sends the reconnecting clients to the other instances.
+
+    - **`compose.yml`:** `docker compose up -d` replaces all instances at once – like one instance. Without a gap, the
+      [docker rollout](https://github.com/wowu/docker-rollout) plugin starts as many new instances as are running,
+      waits until they are healthy and only then stops the old ones:
+      ```bash
+      docker compose pull eventsub-gateway
+      docker rollout eventsub-gateway
+      ```
+    - **Without Docker:** replace the executable, then `sudo systemctl restart eventsub-gateway@1`, wait until it is
+      healthy, then the next one.
+    - **Pelican Panel:** restart the servers one after another.
+  </Tab>
+</Tabs>
+
+<Warning>
+  That works as long as both versions share the same cluster protocol – the release notes say when a major version
+  raises it. Then stop every instance first and start the new ones after: an instance refuses to start next to one
+  with another cluster protocol (exit code 1, error `Another gateway version runs on this Redis database`) and Docker
+  or systemd keep restarting it until the old ones are gone.
+</Warning>
+
+The data in Redis keeps the protocol it was written with, so a version with another one doesn't start on it either
+(`The data in this Redis database is from another gateway version`) – the release notes of such a version say how its
+data is migrated. A gateway version from before several instances were supported can't be detected – stop it before
+the first new one starts.
+
+To pin a version, use the image tag `vX.Y.Z` instead of `latest` (see [image tags](#image-tags)).
+
+## Before and after
+
+<Steps>
+  <Step title="Read the release notes">
+    The [release notes](https://github.com/twive-app/eventsub-gateway/releases) list every change – and say when a
+    version raises the cluster protocol or needs anything else from you.
+  </Step>
+  <Step title="Take a backup">
+    Optional, but cheap: a [snapshot of Redis](/eventsub-gateway/operations/backups#taking-a-snapshot) lets you go
+    back to the data as it was.
+  </Step>
+  <Step title="Update">
+    As above.
+  </Step>
+  <Step title="Check">
+    `GET /health` shows the new `version` and `"status": "ok"`; the start log shows `Starting` with the version and
+    ends with `Gateway is now running!`. `docker compose ps` shows the container as `healthy`.
+  </Step>
+</Steps>
+
+Your apps' clients need nothing for an update: they get RECONNECT, RESUME and receive what they missed – as long as
+a new instance runs within `GATEWAY_RESUME_TIMEOUT` (2 minutes by default) after the old one stopped. Otherwise
+their sessions are gone and they IDENTIFY again.
+
+## Pin a version
+
+`latest` follows every release. To update on your own schedule, set a fixed tag in `compose.yml`:
+
+```yaml
+services:
+  eventsub-gateway:
+    image: ghcr.io/twive-app/eventsub-gateway:v1.2.3
+```
+
+An update is then: change the tag, `docker compose pull eventsub-gateway`, `docker compose up -d`. In the Pelican Panel
+the *Docker image* of the server chooses between *Stable*, *Beta* and *Development* (see [image tags](#image-tags)).
+Without Docker, the version is the executable you downloaded – `eventsub-gateway --version` shows it.
+
+<Tabs>
+  <Tab title="One instance">
+    Without Docker: download the new executable and verify it as in
+    [without Docker](/eventsub-gateway/self-hosting/without-docker), replace `/usr/local/bin/eventsub-gateway`, then
+    `sudo systemctl restart eventsub-gateway`.
+  </Tab>
+  <Tab title="Several instances">
+    Without Docker on one host, all instances share the executable – replace it once, then restart them one after
+    another (`eventsub-gateway@1`, wait until healthy, `eventsub-gateway@2` …). A running instance keeps the version
+    it started with until its restart.
+  </Tab>
+</Tabs>
+
+## Going back
+
+Going back works like an update – the older tag, or the older executable – as long as both versions have the same
+cluster protocol. Across a cluster protocol change it doesn't: the older version refuses data written with the newer
+protocol (`The data in this Redis database is from another gateway version`). Then the way back is the
+[backup](/eventsub-gateway/operations/backups#restoring) taken before the update.
+
+## Image tags
+
+The image `ghcr.io/twive-app/eventsub-gateway` (`linux/amd64`, `linux/arm64`) contains nothing but the gateway compiled
+into one executable on `gcr.io/distroless/cc-debian13:nonroot` – no shell, no package manager, runs as a non-root user.
+
+| Image tag               | Contents                                                                                                  | Version (start log, `/health`) |
+|-------------------------|-----------------------------------------------------------------------------------------------------------|--------------------------------|
+| `latest`                | latest published, non-prerelease release; rebuilt weekly (base image)                                     | `1.2.3`                        |
+| `v1.2.3`                | exactly this release (also prereleases like `v1.3.0-rc.1`), rebuilt weekly while it is the latest release | `1.2.3`                        |
+| `alpha` / `beta` / `rc` | latest prerelease of that channel (e.g. `v1.3.0-beta.2`)                                                  | `1.3.0-beta.2`                 |
+| `dev`                   | latest commit on `dev` (development, will break)                                                          | `1.2.3-dev.<commit>`           |
+
+Local builds (`docker compose up --build`) report the version `0.0.0`. The version of an image:
+`docker run --rm ghcr.io/twive-app/eventsub-gateway:latest --version`.
+
+## Versions
+
+Every release lists its changes in the [release notes](https://github.com/twive-app/eventsub-gateway/releases).
+
+The image is `ghcr.io/twive-app/eventsub-gateway`; the tag picks the channel:
+
+| Channel     | Tag                               | For                                                      |
+|-------------|-----------------------------------|----------------------------------------------------------|
+| Stable      | `latest` or a fixed `vX.Y.Z`      | production – pin `vX.Y.Z` to update on your own schedule |
+| Prerelease  | `beta`, `rc`, `alpha`             | trying the next version                                  |
+| Development | `dev` (latest commit on `dev`)    | testing – may break at any time                          |

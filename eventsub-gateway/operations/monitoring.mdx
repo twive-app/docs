@@ -1,0 +1,299 @@
+---
+title: "Monitoring"
+description: "Health checks, push monitoring, Prometheus metrics and the logs."
+icon: "heart-pulse"
+---
+
+import SelfHostedOnly from "/snippets/eventsub-gateway/self-hosted-only.mdx";
+
+<SelfHostedOnly />
+
+## Health
+
+`GET /health` answers `200` with `"status": "ok"` when every check passes, otherwise `503` with `"status": "degraded"`.
+The Redis check is a real `PING` (1 s timeout); the gateway check tells whether the WebSocket server is listening.
+The endpoint is also in the [HTTP API reference](/eventsub-gateway/reference/http-api/health).
+
+```json
+{
+  "status": "ok",
+  "version": "1.2.3",
+  "instanceId": "2b6c3e64-5f1d-4a0e-9c1b-7d3f2a8e4b10",
+  "uptime": 123,
+  "checks": {
+    "redis": {
+      "ok": true,
+      "latencyMs": 2
+    },
+    "gateway": {
+      "ok": true
+    }
+  },
+  "gateway": {
+    "connections": 3,
+    "sessions": 5,
+    "applications": 2,
+    "applicationsNearLimit": 0,
+    "applicationsRateLimited": 0
+  }
+}
+```
+
+**Subscription limit:** Twitch limits the subscriptions of every application by cost (`max_total_cost`).
+Subscriptions for users who authorized the app cost nothing; the public ones an app requests over
+`/twitch/subscriptions` cost 1 each, and subscriptions the application creates elsewhere with the same client id count
+as well. The gateway reads the cost from every subscription it creates and checks every app hourly (on one instance):
+from 80 % on it logs a warning, at 100 % an error (new subscriptions then fail, see
+[`SUBSCRIPTION_FAILED`](/eventsub-gateway/reference/events#subscription_failed)).
+`applicationsNearLimit` counts the apps at 80 % or more – of the whole gateway, kept in Redis, `null` while Redis is
+unreachable; it never makes the gateway unhealthy. `applicationsRateLimited` counts the apps whose
+[request bucket](/eventsub-gateway/configuration/limits#twitchs-rate-limit) is below `TWITCH_RATE_LIMIT_RESERVE` right
+now – their background work waits; also from Redis and only informational. `instanceId` is a random id every start of
+the gateway gets – the start log shows it as well.
+
+## Uptime monitors
+
+The gateway works with any uptime monitor – pull (`GET /health`) or push (`HEALTH_PUSH_URL`). With
+[Uptime Kuma](https://github.com/louislam/uptime-kuma):
+
+- **HTTP(s) – JSON Query:** URL `https://<host>/health`, JSON query `status`, expected value `ok`. A plain HTTP(s)
+  monitor works as well – `503` counts as down.
+- **Push:** create a Push monitor and set the URL it shows – completely, including `?status=up&msg=OK&ping=` – as
+  `HEALTH_PUSH_URL`. Choose its heartbeat interval a bit larger than `HEALTH_PUSH_INTERVAL` (e.g. 70 s for the default
+  60 s). While healthy the gateway reports `status=up` with the Redis latency as `ping`, while unhealthy `status=down`
+  with the reason in `msg`.
+- **WebSocket:** to watch the WebSocket port as well, add a TCP port monitor on `GATEWAY_PORT` or – if your Kuma
+  version has it – a WebSocket monitor on `wss://<gateway-host>/?v=1`.
+
+The same works with Healthchecks.io, Better Stack and similar services: a push URL without query parameters is only
+called while the gateway is healthy, so a missing ping raises the alarm.
+
+How the push behaves:
+
+- **When:** the first push right after the start, then every `HEALTH_PUSH_INTERVAL` seconds; it stops when the
+  gateway shuts down. Each instance pushes its own health.
+- **Which parameters:** the gateway only fills in the ones the URL already has – `status` (`up`/`down`), `msg` (`OK`,
+  or the failed checks, e.g. `redis unreachable`) and `ping` (the Redis latency in ms). Without `status`, an unhealthy
+  gateway doesn't push at all.
+- **Failures:** a push that takes longer than 5 seconds or gets no `2xx` is logged as `Health push failed` with the
+  host and the status or error code (at most every 30 seconds) – the start log shows `Health push enabled` with the
+  host and the interval. The URL contains a token – the gateway logs
+only its host; use `HEALTH_PUSH_URL_FILE` to keep it in a Docker secret.
+
+The Docker image also has a `HEALTHCHECK` (`/app/gateway healthcheck` asks `GET /health`; `docker compose ps` shows
+`healthy`).
+
+<Tabs>
+  <Tab title="One instance">
+    Everything above works through your reverse proxy – `https://<host>/health`, one push URL.
+  </Tab>
+  <Tab title="Several instances">
+    Each one answers `GET /health` and `GET /metrics` for itself (`instanceId` tells which), and through a load
+    balancer you only reach the one it picks. `gateway.connections` belongs to the instance that answers; `sessions`,
+    `applications`, `applicationsNearLimit` and `applicationsRateLimited` count the whole gateway, so every instance
+    reports the same.
+
+    - **`compose.yml`:** the instances have no ports of their own. `docker compose ps` shows the health of every
+      container (a crashed one shows up as restarting), and Prometheus scrapes each one inside the compose network
+      ([below](#prometheus)). `HEALTH_PUSH_URL` from `.env` applies to every instance, so the push only says that at
+      least one instance runs – a stopped or unhealthy instance doesn't show up while another one still reports.
+    - **Without Docker and in the Pelican Panel:** every instance has its own ports – watch each one on its own
+      address, and give each one its own push URL (in its own env file or server variables); then a stopped instance
+      shows up at once.
+  </Tab>
+</Tabs>
+
+## Prometheus
+
+With `METRICS_TOKEN` set, `GET /metrics` serves the metrics in the Prometheus text format – only with
+`Authorization: Bearer <METRICS_TOKEN>`, because the HTTP port is public for Twitch's webhook. Without a token the
+endpoint is off (`404`).
+
+| Request                                    | Answer                                                    |
+|--------------------------------------------|-----------------------------------------------------------|
+| `METRICS_TOKEN` not set                    | `404` – as if the endpoint didn't exist                   |
+| No or a wrong `Authorization: Bearer …`    | `401` with `WWW-Authenticate: Bearer`                     |
+| The right token                            | `200`, the metrics in the Prometheus text format          |
+
+The token is compared in constant time. Test it with
+`curl -H "Authorization: Bearer $METRICS_TOKEN" https://api.example.com/metrics`.
+
+<Tabs>
+  <Tab title="One instance">
+    ```yaml
+    scrape_configs:
+      - job_name: eventsub-gateway
+        scheme: https
+        metrics_path: /metrics
+        authorization:
+          credentials_file: /etc/prometheus/gateway-token
+        static_configs:
+          - targets: ["api.example.com"]
+    ```
+  </Tab>
+  <Tab title="Several instances">
+    **Without Docker or in the Pelican Panel:** one target per instance, on its own port (e.g.
+    `targets: ["10.0.0.5:3000", "10.0.0.5:3002"]` with `scheme: http` inside your network).
+
+    **With `compose.yml`:** scraped through the published port, every scrape reaches a different instance.
+    Run Prometheus in the compose network instead and let it look up the containers of the `eventsub-gateway` service –
+    Docker's DNS answers the service name with the address of every container, so a scaled-up instance is found on its
+    own. Put this into a folder of its own (another folder is another compose project) and join the network of the
+    gateway, `<project>_default` – the project is the folder that holds `compose.yml`, e.g. `eventsub-gateway_default`
+    (`docker network ls` lists it):
+
+    <CodeGroup>
+    ```yaml compose.yml
+    # compose.yml of Prometheus – start it after the gateway:
+    #   docker compose up -d
+    services:
+      prometheus:
+        image: prom/prometheus:latest   # pin a version
+        restart: unless-stopped
+        volumes:
+          - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+          # METRICS_TOKEN of the gateway's .env
+          - ./metrics-token:/etc/prometheus/gateway-token:ro
+          - prometheus-data:/prometheus
+        networks:
+          - gateway
+
+    networks:
+      gateway:
+        # <project>_default of the gateway
+        name: eventsub-gateway_default
+        external: true
+
+    volumes:
+      prometheus-data:
+    ```
+
+    ```yaml prometheus.yml
+    # prometheus.yml
+    scrape_configs:
+      - job_name: eventsub-gateway
+        metrics_path: /metrics
+        authorization:
+          credentials_file: /etc/prometheus/gateway-token
+        dns_sd_configs:
+          # the service name in the gateway's compose.yml
+          - names: ["eventsub-gateway"]
+            type: A
+            port: 3000   # SERVER_PORT inside the containers
+    ```
+    </CodeGroup>
+
+    Every instance becomes a target of its own (`instance` = container address:3000). `connections` and the counters
+    belong to each instance – add them up with `sum()`. `sessions`, `applications`, `applications_near_limit` and
+    `applications_rate_limited` count the whole gateway and are the same on every instance – take `max()`, a `sum()`
+    counts them once per instance.
+  </Tab>
+</Tabs>
+
+### Metrics
+
+Every metric starts with `eventsub_gateway_`. Gauges (read on every scrape, the same values as `GET /health`):
+
+| Metric                      | Description                                                                                         |
+|-----------------------------|-----------------------------------------------------------------------------------------------------|
+| `info{version}`             | Always `1`, the version as label                                                                    |
+| `up`, `check_up{check}`     | `1` while every check (or this one: `redis`, `gateway`) passes                                      |
+| `redis_latency_seconds`     | Round trip of the Redis `PING`                                                                      |
+| `uptime_seconds`            | Seconds since the start                                                                             |
+| `connections`               | Open WebSocket connections of this instance                                                         |
+| `sessions`, `applications`  | Sessions (connected or resumable) and applications with at least one – missing while Redis is down  |
+| `applications_near_limit`   | Applications at 80 % or more of Twitch's subscription limit – missing while Redis is down           |
+| `applications_rate_limited` | Apps whose Twitch request bucket is below `TWITCH_RATE_LIMIT_RESERVE` – missing while Redis is down |
+
+Counters (since the start, `_total`):
+
+| Metric                                                                                           | Description                                                                                             |
+|--------------------------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------|
+| `webhook_messages_total{type,result}`                                                            | Webhook requests from Twitch: `accepted`, `duplicate`, `outdated`, `invalid_signature`, `no_conduit`, … |
+| `events_dispatched_total{event}`                                                                 | Events dispatched to the sessions, e.g. `CHANNEL_CHEER`                                                 |
+| `events_unrouted_total{event}`                                                                   | Events no session received – no session, or none whose `events` or [shard](/eventsub-gateway/guides/sharding) matches |
+| `authentications_total{op,result}`                                                               | IDENTIFY/RESUME: `ok`, `invalid_credentials`, `twitch_unavailable`, `session_not_found`, …              |
+| `connections_opened_total`, `connections_rejected_total{code}`, `connections_closed_total{code}` | WebSocket connections and their close codes                                                             |
+| `twitch_requests_total{status}`                                                                  | Requests to the Twitch API: `ok`, the HTTP status of an error, or `error` (unreachable)                 |
+| `twitch_rate_limit_waits_total`                                                                  | `429` from Twitch with an empty bucket, waited out                                                      |
+| `twitch_rate_limit_throttled_total{priority}`                                                    | Helix calls that waited for the [request bucket](/eventsub-gateway/configuration/limits#twitchs-rate-limit): `interactive`, `background` |
+| `twitch_rate_limit_wait_seconds_total{priority}`                                                 | Seconds they waited                                                                                     |
+| `subscriptions_created_total`, `subscriptions_failed_total{status}`                              | EventSub subscriptions the gateway created, and those Twitch refused                                    |
+
+<Note>
+  Worth an alert: `up == 0`, a rising `subscriptions_failed_total`, `applications_near_limit > 0`, and many
+  `webhook_messages_total{result="invalid_signature"}` (a changed `TWITCH_WEBHOOK_SECRET`). A rising
+  `twitch_rate_limit_waits_total` means something else spends the apps' request buckets (lower
+  `TWITCH_RATE_LIMIT_SHARE`); `twitch_rate_limit_wait_seconds_total{priority="interactive"}` growing means IDENTIFY
+  waits – raise `TWITCH_RATE_LIMIT_RESERVE`.
+</Note>
+
+## Logs
+
+The gateway writes to standard output – `docker compose logs eventsub-gateway`, `journalctl -u eventsub-gateway` or the
+console of the panel. Every line belongs to a level and a module:
+
+```log Log wrap
+2026-11-16 19:20:01 [SUCCESS] [REDIS]      | Connected : host=redis port=6379 db=0 tls=false
+2026-11-16 19:20:01 [SUCCESS] [CLUSTER]    | Instance registered : id=2b6c3e64-5f1d-4a0e-9c1b-7d3f2a8e4b10
+2026-11-16 19:20:01 [INFO]    [SYSTEM]     | Gateway is now running!
+```
+
+Time (in `TZ`), `[level]`, `[module]`, the message and its details as `key=value` (empty ones are left out, values
+with spaces are quoted). An error adds an indented block
+below the line with what failed and where; the stack is only included with `LOG_DEBUG=true` (and for bugs).
+
+| Level     | Means                                                                                             |
+|-----------|---------------------------------------------------------------------------------------------------|
+| `DEBUG`   | Every request, event and connection – only with `LOG_DEBUG=true`, a lot of output                 |
+| `INFO`    | Normal operation and changes of state, e.g. a session disconnected                                |
+| `SUCCESS` | Something completed, e.g. a conduit was created or a session identified                           |
+| `WARN`    | Something unexpected the gateway handles itself – worth a look if it repeats                      |
+| `ERROR`   | Something failed – needs attention                                                                |
+
+The modules say which part of the gateway wrote the line:
+
+| Module                         | Part                                                                                   |
+|--------------------------------|----------------------------------------------------------------------------------------|
+| `SYSTEM`                       | Start, shutdown, crashes                                                               |
+| `REDIS`, `CLUSTER`             | The Redis connection; the instances, their locks and messages                          |
+| `HTTP`, `HEALTH`               | The HTTP server, Twitch's request bucket; the health push                              |
+| `AUTH`, `APP`                  | IDENTIFY/RESUME, app access tokens, failed authentications; bot user, inactive apps    |
+| `CONDUIT`, `EVENTSUB`          | Conduits and shards; subscriptions, grants, revocations, the subscription limit        |
+| `WEBHOOK`                      | Requests from Twitch                                                                   |
+| `GATEWAY`, `CONNECTION`        | The WebSocket server; single connections and their limits                              |
+| `SESSION`, `DISPATCH`          | Sessions; delivering events to them                                                    |
+
+**What the gateway never logs:** secrets, tokens and passwords in the details are replaced by `***` (in JSON
+`***REDACTED***`); of a
+push URL only the host is logged. Control characters (line breaks …) from clients are escaped, so a client can't
+forge a log line. In the pretty format, a detail longer than 120 characters is cut with `…`.
+
+**Repeating warnings** – one per request or event, e.g. while Redis is down – are written at most once every 30
+seconds; the next one carries `suppressed=<n>`, the number left out in between.
+
+Which messages matter and what to do about them: [log messages](/eventsub-gateway/operations/troubleshooting#log-messages).
+
+### JSON logs
+
+`LOG_FORMAT=json` writes one JSON object per line – for log collectors like Loki or Elasticsearch:
+
+```json One log line, shown formatted
+{
+  "time": "2026-11-16T18:20:01.123Z",
+  "level": "success",
+  "module": "REDIS",
+  "message": "Connected",
+  "fields": {
+    "host": "redis",
+    "port": 6379,
+    "db": 0,
+    "tls": false,
+    "prefix": ""
+  }
+}
+```
+
+`time` is ISO 8601 in UTC, `level` is lower case, `fields` holds the details (redacted like in the normal format). An
+error adds `error`, `location` and – with `LOG_DEBUG=true` or for bugs – `stack`. The startup banner and empty lines
+are left out. Filter with the `level` and `module` fields instead of parsing the message.

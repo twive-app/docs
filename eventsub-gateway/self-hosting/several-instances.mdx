@@ -1,0 +1,74 @@
+---
+title: "Several instances"
+description: "Run several gateway instances on one Redis as one gateway."
+icon: "clone"
+---
+
+import SelfHostedOnly from "/snippets/eventsub-gateway/self-hosted-only.mdx";
+
+<SelfHostedOnly />
+
+Any number of gateway instances can run side by side – on one host or several – as one gateway. Give all of them the
+same Redis database (`REDIS_*`, `REDIS_KEY_PREFIX`), the same `TWITCH_WEBHOOK_SECRET` and the same
+`TWITCH_WEBHOOK_CALLBACK_URL`, and put them behind one load balancer (or your reverse proxy with several upstreams)
+for both ports. No sticky sessions are needed:
+
+- **Clients** may connect to any instance and RESUME on any other – sessions, sequence numbers and replay buffers
+  live in Redis. A session that moves to another connection closes the old one with `4011`, wherever it is.
+- **Twitch's webhooks** may reach any instance. The instance that receives an event hands it to the instances that
+  hold the app's connections (Redis Pub/Sub); if such a message gets lost, the client gets the event from the replay
+  buffer with its next heartbeat at the latest.
+- **Background work** – the conduit check, the inactivity cleanup, setting up an app, one user's subscriptions – runs
+  on one instance at a time (locks in Redis). Token renewal (`RECONNECT`) runs on every instance for its own clients.
+- **Twitch's rate limit:** the instances share one request bucket per app in Redis, so together they never send more
+  than Twitch allows – see [Twitch's rate limit](/eventsub-gateway/configuration/limits#twitchs-rate-limit).
+- **Versions:** all instances must speak the same cluster protocol – a new one checks the running ones on start and
+  stops if one differs (see [updating](/eventsub-gateway/operations/updating)).
+- **A crashed instance:** within about 30 seconds its sessions become resumable and its connections stop counting
+  against `GATEWAY_MAX_CONNECTIONS_PER_IP`; its clients reconnect to the others.
+- **Monitoring:** every instance answers `GET /health` and `GET /metrics` for itself – watch each one on its own,
+  not through the load balancer. See [monitoring](/eventsub-gateway/operations/monitoring).
+
+<img src="/images/diagrams/several-instances.svg" alt="Several instances: clients and Twitch's webhooks reach any instance through the load balancer; the instance that receives an event hands it over Redis Pub/Sub to the instance that holds the client's connection; all share one Redis" />
+
+## How the instances know each other
+
+There is no configuration for it – every instance announces itself in Redis:
+
+- **An id per start:** a random id, shown in the start log (`CLUSTER | Instance registered`) and as `instanceId` in
+  `GET /health`. A restarted instance is a new one.
+- **A sign of life**, renewed every 5 seconds (`instance:<id>` in [Redis](/eventsub-gateway/configuration/redis#keys)).
+  An instance whose sign of life is older than 15 seconds counts as gone: the others clean up after it – its sessions
+  become resumable, its share of the connection limits is released. An instance that stops normally removes its sign
+  of life itself, so the others take over at once.
+- **An inbox:** a Pub/Sub channel per instance for events and other messages between the instances. A message reaches its instance at most
+  once; Redis stays the source of every state, so a lost message only delays – the client catches up from the replay
+  buffer.
+- **Locks** for work that must run once: a lock is held for 30 seconds and renewed while the work runs – if its holder
+  crashes, the lock runs out and another instance can take over.
+
+On start every instance also checks the [cluster protocol](/eventsub-gateway/configuration/redis#cluster-protocol) of
+the others and of the data, and refuses to run next to another one.
+
+## Starting them
+
+Where the instances run decides how you start them and what balances the load:
+
+**With `compose.yml`** the load balancer is already there. Set `instances` at the top of `compose.yml` and run
+`docker compose up -d` – or try it with `docker compose up -d --scale eventsub-gateway=3`, which lasts until the next
+`docker compose up -d`. The load balancer looks up the containers every 5 seconds and sends a new WebSocket to the
+instance with the fewest open ones; existing connections stay where they are, so after scaling up the new instances
+fill with new connections only.
+
+**Without Docker** every instance is a systemd service of its own with its own ports – see
+[several instances without Docker](/eventsub-gateway/self-hosting/without-docker#several-instances-without-docker). Your
+reverse proxy balances them.
+
+**In the Pelican Panel** every instance is a server of its own, behind your reverse proxy – see
+[several instances in the panel](/eventsub-gateway/self-hosting/pelican#several-instances-in-the-panel).
+
+## Redis for several instances
+
+The instances talk to each other over Redis Pub/Sub, which ignores the database number; every instance has its own
+channel, so several gateways on one Redis stay apart. A Redis user with ACLs needs the Pub/Sub commands and channels
+next to its keys – see [Redis ACL](/eventsub-gateway/configuration/redis#acl).

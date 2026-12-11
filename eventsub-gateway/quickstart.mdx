@@ -1,0 +1,215 @@
+---
+title: "Quickstart"
+description: "Connect to gateway.twive.app and receive your first EventSub event."
+icon: "bolt"
+---
+
+This guide connects a small client to the cloud at `wss://gateway.twive.app/?v=1` – from a new Twitch
+application to the first event. You need [Bun](https://bun.com) or Node.js ≥ 22 (both have a global `WebSocket`) – or
+Python ≥ 3.9 with the [`websockets`](https://websockets.readthedocs.io) package.
+
+<Steps>
+  <Step title="Create a Twitch application">
+    Register an application in the [Twitch Developer Console](https://dev.twitch.tv/console/apps). The gateway needs
+    no Twitch application of its own – every app that connects brings its own client id and secret, and the gateway
+    creates the conduit and the subscriptions with them.
+  </Step>
+
+  <Step title="Get the client ID and secret">
+    Copy the **client ID** of your application and create a **client secret** in the Developer Console. Keep both out
+    of your code, e.g. as environment variables:
+
+    ```bash
+    export TWITCH_CLIENT_ID=<client id>
+    export TWITCH_CLIENT_SECRET=<client secret>
+    ```
+
+    The gateway only uses the secret to obtain an app access token and stores a hash, never the secret – see
+    [your client secret](/eventsub-gateway/overview#your-client-secret).
+  </Step>
+
+  <Step title="Connect and send IDENTIFY">
+    An app speaks a small, Discord-like protocol – HELLO, IDENTIFY, heartbeats, DISPATCH. Save this as
+    `client.js` – or, in Python, as `client.py`:
+
+    <CodeGroup dropdown>
+    ```js client.js
+    const clientId = process.env.TWITCH_CLIENT_ID;
+    const clientSecret = process.env.TWITCH_CLIENT_SECRET;
+    const types = ["stream.online", "stream.offline"];
+
+    const url = "wss://gateway.twive.app/?v=1";
+    const socket = new WebSocket(url);
+    const send = (op, d) =>
+        socket.send(JSON.stringify({op, d}));
+    let seq = null;
+
+    socket.onmessage = ({data}) => {
+        const {op, d, s, t} = JSON.parse(data);
+        if (s !== null) seq = s;
+
+        // HELLO: start heartbeats, then IDENTIFY
+        if (op === 0) {
+            setInterval(() => send(4, seq),
+                d.heartbeatInterval);
+            send(1, {
+                clientId,
+                clientSecret,
+                subscriptionTypes: types,
+            });
+        }
+
+        // DISPATCH: READY, USER_SUBSCRIBED, STREAM_ONLINE …
+        if (op === 3) {
+            console.log(t, JSON.stringify(d, null, 2));
+        }
+    };
+
+    socket.onclose = ({code, reason}) => {
+        console.log("closed", code, reason);
+    };
+    ```
+
+    ```python client.py
+    import asyncio
+    import json
+    import os
+
+    import websockets
+
+    client_id = os.environ["TWITCH_CLIENT_ID"]
+    client_secret = os.environ["TWITCH_CLIENT_SECRET"]
+    types = ["stream.online", "stream.offline"]
+    seq = None
+
+
+    async def heartbeat(socket, interval):
+        while True:
+            await asyncio.sleep(interval / 1000)
+            beat = {"op": 4, "d": seq}
+            await socket.send(json.dumps(beat))
+
+
+    async def handle(socket, frame):
+        global seq
+        op, d = frame["op"], frame["d"]
+        if frame["s"] is not None:
+            seq = frame["s"]
+
+        # HELLO: start heartbeats, then IDENTIFY
+        if op == 0:
+            interval = d["heartbeatInterval"]
+            asyncio.create_task(heartbeat(socket, interval))
+            await socket.send(json.dumps({"op": 1, "d": {
+                "clientId": client_id,
+                "clientSecret": client_secret,
+                "subscriptionTypes": types,
+            }}))
+
+        # DISPATCH: READY, USER_SUBSCRIBED, STREAM_ONLINE …
+        if op == 3:
+            print(frame["t"], json.dumps(d, indent=2))
+
+
+    async def main():
+        url = "wss://gateway.twive.app/?v=1"
+        async with websockets.connect(url) as socket:
+            try:
+                async for message in socket:
+                    frame = json.loads(message)
+                    await handle(socket, frame)
+            except websockets.ConnectionClosed:
+                pass
+            print("closed", socket.close_code,
+                  socket.close_reason)
+
+
+    asyncio.run(main())
+    ```
+    </CodeGroup>
+
+    Run it:
+
+    <CodeGroup>
+    ```bash Bun
+    bun client.js
+    ```
+
+    ```bash Node.js
+    node client.js
+    ```
+
+    ```bash Python
+    pip install websockets
+    python client.py
+    ```
+    </CodeGroup>
+
+    `subscriptionTypes` limits what the gateway subscribes to for your users – leave it out to get every event the
+    granted scopes allow. All fields of IDENTIFY are explained on [IDENTIFY](/eventsub-gateway/reference/identify).
+  </Step>
+
+  <Step title="Receive READY">
+    The gateway answers with a `READY` dispatch:
+
+    ```text Output
+    READY {
+      "v": 1,
+      "sessionId": "2b6c3e64-…",
+      "application": { … },
+      "authorizedUserIds": [],
+      "events": null,
+      "shard": null
+    }
+    ```
+
+    `application.accessToken` is a valid app access token for your own Helix calls, and `sessionId` is what you need to
+    RESUME after a disconnect – see [READY](/eventsub-gateway/reference/ready). Wrong
+    credentials close the connection with [`4004`](/eventsub-gateway/reference/close-codes).
+  </Step>
+
+  <Step title="Receive your first event">
+    Users authorize your app as usual via OAuth with the scopes you need. The gateway receives the
+    `user.authorization.grant` – your client gets it as the first event – and subscribes to the user's events. Once
+    it has, `USER_SUBSCRIBED` follows:
+
+    ```text Output
+    USER_AUTHORIZATION_GRANT { … }
+    USER_SUBSCRIBED {
+      "userId": "111",
+      "reason": "grant",
+      "events": [
+        "STREAM_OFFLINE",
+        "STREAM_ONLINE"
+      ],
+      "failed": []
+    }
+    STREAM_ONLINE { … }
+    ```
+
+    From `USER_SUBSCRIBED` on the user's events arrive – here `STREAM_ONLINE` once the user goes live. `d` is the
+    `event` object of the EventSub notification, unchanged.
+
+    <Note>
+      The gateway only learns about users through `user.authorization.grant`: users who authorized your app **before**
+      it first connected to the gateway have to authorize it again.
+    </Note>
+  </Step>
+</Steps>
+
+This client is enough to see events. A real one also RESUMEs after a disconnect, reconnects with a backoff and checks
+the heartbeat – the [example client](/eventsub-gateway/guides/example-client) does all of that.
+
+## Next steps
+
+<Columns cols={3}>
+  <Card title="Guides" icon="book-open" href="/eventsub-gateway/guides/identify-and-filters">
+    IDENTIFY and filters, sharding, sessions and resume, subscribing to other channels.
+  </Card>
+  <Card title="Reference" icon="code" href="/eventsub-gateway/reference/payloads-and-opcodes">
+    Payloads, opcodes, READY, events, close codes and the HTTP API.
+  </Card>
+  <Card title="Self-hosting" icon="server" href="/eventsub-gateway/self-hosting/requirements">
+    Run your own gateway with Docker, without Docker or in the Pelican Panel.
+  </Card>
+</Columns>
