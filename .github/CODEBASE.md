@@ -6,13 +6,13 @@ while it works, and they are plain Markdown you can read here on GitHub as well.
 essentials and links to its skill. `npm run check` enforces part of it (build, links, anchors); the workflow is
 described in the [Contributing Guide](https://github.com/twive-app/docs/blob/main/.github/CONTRIBUTING.md).
 
-| Skill                                                               | Details on                                                                     |
-|---------------------------------------------------------------------|--------------------------------------------------------------------------------|
-| [`project-structure`](../.claude/skills/project-structure/SKILL.md) | folders, file names, `docs.json` navigation, icons, adding a page or a tool    |
-| [`writing-pages`](../.claude/skills/writing-pages/SKILL.md)         | language, guides vs. reference, tables, code examples, components, links, MDX  |
+| Skill                                                               | Details on                                                                      |
+|---------------------------------------------------------------------|---------------------------------------------------------------------------------|
+| [`project-structure`](../.claude/skills/project-structure/SKILL.md) | folders, file names, `docs.json` navigation, icons, adding a page or a tool     |
+| [`writing-pages`](../.claude/skills/writing-pages/SKILL.md)         | language, guides vs. reference, tables, code examples, components, links, MDX   |
 | [`sources-of-truth`](../.claude/skills/sources-of-truth/SKILL.md)   | which page follows which file of a tool, the example client, tool pull requests |
-| [`design`](../.claude/skills/design/SKILL.md)                       | theme, colors, `style.css`, language switcher, fonts, logo, diagrams, Discord |
-| [`build-and-release`](../.claude/skills/build-and-release/SKILL.md) | commands, Node.js, the Mintlify CLI, workflows, Dependabot, publishing         |
+| [`design`](../.claude/skills/design/SKILL.md)                       | theme, colors, `style.css`, language switcher, fonts, logo, diagrams, Discord   |
+| [`build-and-release`](../.claude/skills/build-and-release/SKILL.md) | commands, Node.js, the Mintlify CLI, workflows, Dependabot, publishing          |
 
 **NOTE**: When you change the structure or one of the rules, update its skill in the same pull request – and this
 overview when a section or a skill is added, renamed or removed.
