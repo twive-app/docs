@@ -1,0 +1,548 @@
+openapi: 3.1.0
+info:
+  title: EventSub Gateway HTTP API
+  version: "1"
+  description: >-
+    HTTP endpoints of the EventSub Gateway: list the subscriptions of your application, subscribe to events of other
+    channels and check the health of the gateway. The WebSocket protocol is documented separately.
+  license:
+    name: MIT
+    url: https://github.com/twive-app/eventsub-gateway/blob/main/LICENSE
+servers:
+  - url: https://api.twive.app
+    description: Cloud (api.twive.app)
+  - url: https://{host}
+    description: Self-hosted – the host of the webhook, i.e. your `SERVER_PORT` behind your reverse proxy
+    variables:
+      host:
+        default: api.example.com
+        description: Host of your gateway's HTTP server
+security:
+  - clientCredentials: []
+paths:
+  /twitch/subscriptions:
+    get:
+      operationId: listSubscriptions
+      summary: List subscriptions
+      description: >-
+        Which subscriptions does the gateway hold for your application right now?
+
+
+        Every filter takes up to 10 values, repeated (`?type=stream.online&type=stream.offline`) or comma separated
+        (`?type=stream.online,stream.offline`): a subscription matches if it has **one** of the values. Filters can be
+        combined: a subscription has to match **every** filter you give – `?user_id=111,222&type=stream.online` lists
+        the `stream.online` subscriptions of both users. Without a filter you get every subscription, and a
+        subscription that matches several values (e.g. a chat subscription with the broadcaster and your bot in
+        `user_id`) is listed once.
+
+
+        Twitch itself filters by one value per request, so the gateway asks Twitch once per value of the first filter
+        you give (in the order `user_id`, `type`, `status`) and checks the others itself – the example above costs two
+        requests.
+      parameters:
+        - name: user_id
+          in: query
+          description: Only subscriptions of these users (in any condition field, e.g. as broadcaster)
+          style: form
+          explode: true
+          schema:
+            type: array
+            maxItems: 10
+            items:
+              type: string
+          example: ["111", "222"]
+        - name: type
+          in: query
+          description: Only these EventSub types, e.g. `channel.chat.message`
+          style: form
+          explode: true
+          schema:
+            type: array
+            maxItems: 10
+            items:
+              type: string
+          example: ["stream.online"]
+        - name: status
+          in: query
+          description: Only these statuses, e.g. `enabled` or `authorization_revoked`
+          style: form
+          explode: true
+          schema:
+            type: array
+            maxItems: 10
+            items:
+              type: string
+      responses:
+        "200":
+          description: The list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SubscriptionList"
+        "400":
+          description: More than 10 values for one filter, or Twitch rejected a filter value (`message` says why)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: "Bad Request"
+                statusCode: 400
+                message: "Use at most 10 values for user_id"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NoConduit"
+        "429":
+          $ref: "#/components/responses/TooManyFailedAuthentications"
+        "502":
+          description: "Twitch couldn't list the subscriptions – try again later"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: "Bad Gateway"
+                statusCode: 502
+                message: "Twitch could not list the subscriptions, try again later"
+        "503":
+          $ref: "#/components/responses/TwitchUnreachable"
+    post:
+      operationId: subscribe
+      summary: Subscribe to a channel
+      description: >-
+        Some events need no authorization, so you can receive them for **any** channel – e.g. go-live notifications of
+        streamers who never authorized your application.
+
+
+        The events arrive like every other one as DISPATCH (e.g. `STREAM_ONLINE`), on every session of your
+        application. The gateway remembers what you subscribed to and creates it again whenever it needs a new
+        conduit.
+
+
+        These subscriptions **cost** 1 each against your application's limit at Twitch (`maxTotalCost`), unless the
+        user authorized your application.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PublicSubscriptionRequest"
+            example:
+              type: stream.online
+              condition:
+                broadcaster_user_id: "111"
+      responses:
+        "201":
+          description: Subscribed – `subscription` has the same fields as in the list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [created, subscription]
+                properties:
+                  created:
+                    type: boolean
+                    const: true
+                  subscription:
+                    oneOf:
+                      - $ref: "#/components/schemas/Subscription"
+                      - type: "null"
+        "200":
+          description: >-
+            Already subscribed (`"created": false`) – e.g. because the broadcaster authorized your application
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [created, subscription]
+                properties:
+                  created:
+                    type: boolean
+                    const: false
+                  subscription:
+                    type: "null"
+        "400":
+          $ref: "#/components/responses/InvalidSubscription"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: Twitch rejected it (`message` says why)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: "Twitch rejected the subscription"
+                statusCode: 403
+                message: "subscription missing proper authorization"
+        "404":
+          $ref: "#/components/responses/NoConduit"
+        "429":
+          description: >-
+            Too many failed authentications from your address (shared with IDENTIFY/RESUME) – or Twitch rejected it,
+            e.g. your subscription limit is reached (`message` says why)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                blocked:
+                  summary: "Too many failed authentications from your address (shared with IDENTIFY/RESUME)"
+                  value:
+                    error: "Too Many Requests"
+                    statusCode: 429
+                    message: "Too many failed authentication attempts, try again later"
+                twitch:
+                  summary: "Twitch rejected it, e.g. your subscription limit is reached – `message` is Twitch's"
+                  value:
+                    error: "Twitch rejected the subscription"
+                    statusCode: 429
+        "502":
+          description: "Twitch failed – try again later (`message` says why)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: "Bad Gateway"
+                statusCode: 502
+        "503":
+          $ref: "#/components/responses/TwitchUnreachable"
+    delete:
+      operationId: unsubscribe
+      summary: Unsubscribe from a channel
+      description: >-
+        Removes a subscription you created with `POST /twitch/subscriptions` – send the same body.
+
+
+        If the broadcaster authorized your application and the type is in your `subscriptionTypes`, the gateway keeps
+        its `stream.online` – you'd get it anyway. A subscription Twitch revokes (e.g. because the user was deleted)
+        arrives as `SUBSCRIPTION_REVOKED` and is forgotten – subscribe again if you still need it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PublicSubscriptionRequest"
+            example:
+              type: stream.online
+              condition:
+                broadcaster_user_id: "111"
+      responses:
+        "204":
+          description: Done
+        "400":
+          $ref: "#/components/responses/InvalidSubscription"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: >-
+            You never subscribed to it this way – or your application has no conduit yet (never identified, or
+            inactive), IDENTIFY first
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                notRequested:
+                  summary: "You never subscribed to it with POST"
+                  value:
+                    error: "Not Found"
+                    statusCode: 404
+                    message: "This application didn't request this subscription"
+                noConduit:
+                  summary: "Your application has no conduit yet (never identified, or inactive) – IDENTIFY first"
+                  value:
+                    error: "Not Found"
+                    statusCode: 404
+                    message: "This application has no conduit yet – IDENTIFY first"
+        "429":
+          $ref: "#/components/responses/TooManyFailedAuthentications"
+        "502":
+          description: "Twitch couldn't delete it – try again later"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: "Bad Gateway"
+                statusCode: 502
+                message: "Twitch could not delete the subscription, try again later"
+        "503":
+          $ref: "#/components/responses/TwitchUnreachable"
+  /health:
+    get:
+      operationId: health
+      summary: Health
+      security: []
+      description: >-
+        Answers `200` with `"status": "ok"` when every check passes, otherwise `503` with `"status": "degraded"`. The
+        Redis check is a real `PING` (1 s timeout); the gateway check tells whether the WebSocket server is listening.
+
+
+        With several instances, each one answers for itself (`instanceId` tells which), and through a load balancer
+        you only reach the one it picks. `gateway.connections` belongs to the instance that answers; `sessions`,
+        `applications`, `applicationsNearLimit` and `applicationsRateLimited` count the whole gateway.
+      responses:
+        "200":
+          description: Every check passes
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+              example:
+                status: ok
+                version: 1.2.3
+                instanceId: 2b6c3e64-5f1d-4a0e-9c1b-7d3f2a8e4b10
+                uptime: 123
+                checks:
+                  redis:
+                    ok: true
+                    latencyMs: 2
+                  gateway:
+                    ok: true
+                gateway:
+                  connections: 3
+                  sessions: 5
+                  applications: 2
+                  applicationsNearLimit: 0
+                  applicationsRateLimited: 0
+        "503":
+          description: >-
+            A check failed (`"status": "degraded"`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+components:
+  securitySchemes:
+    clientCredentials:
+      type: http
+      scheme: basic
+      description: >-
+        The client id (user name) and client secret (password) of your Twitch application – the same credentials as in
+        IDENTIFY.
+  responses:
+    Unauthorized:
+      description: Missing or invalid credentials
+      headers:
+        WWW-Authenticate:
+          schema:
+            type: string
+          example: Basic realm="eventsub-gateway", charset="UTF-8"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          examples:
+            missing:
+              summary: "No or a malformed Authorization header"
+              value:
+                error: "Unauthorized"
+                statusCode: 401
+                message: "Authorization: Basic <client id>:<client secret> required"
+            invalid:
+              summary: "Twitch rejected the credentials"
+              value:
+                error: "Unauthorized"
+                statusCode: 401
+                message: "Invalid client id or client secret"
+    NoConduit:
+      description: Your application has no conduit yet (never identified, or inactive) – IDENTIFY first
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: "Not Found"
+            statusCode: 404
+            message: "This application has no conduit yet – IDENTIFY first"
+    TooManyFailedAuthentications:
+      description: Too many failed authentications from your address (shared with IDENTIFY/RESUME)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: "Too Many Requests"
+            statusCode: 429
+            message: "Too many failed authentication attempts, try again later"
+    TwitchUnreachable:
+      description: "Twitch couldn't be reached to check the credentials – try again later"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: "Service Unavailable"
+            statusCode: 503
+            message: "Twitch could not be reached, try again later"
+    InvalidSubscription:
+      description: Not one of the types that need no authorization, or a wrong condition (`message` says why)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: "Bad Request"
+            statusCode: 400
+            message: "condition needs broadcaster_user_id"
+  schemas:
+    Error:
+      type: object
+      required: [error, statusCode]
+      properties:
+        error:
+          type: string
+          description: The reason phrase, e.g. `Unauthorized`
+        statusCode:
+          type: integer
+          description: The HTTP status
+        message:
+          type: string
+          description: Says why
+    Subscription:
+      type: object
+      required: [id, type, version, status, condition, cost, createdAt, requested]
+      properties:
+        id:
+          type: string
+          example: f1c2a387-…
+        type:
+          type: string
+          description: EventSub type
+          example: channel.chat.message
+        version:
+          type: string
+          example: "1"
+        status:
+          type: string
+          description: Status at Twitch – also disabled subscriptions are listed, so `status` shows why one stopped
+          example: enabled
+        condition:
+          type: object
+          additionalProperties:
+            type: string
+          example:
+            broadcaster_user_id: "111"
+            user_id: "999"
+        cost:
+          type: integer
+          example: 0
+        createdAt:
+          type: string
+          format: date-time
+          example: "2026-11-15T18:21:00.000Z"
+        requested:
+          type: boolean
+          description: You created it yourself with `POST /twitch/subscriptions`
+          example: false
+    SubscriptionList:
+      type: object
+      required: [conduitId, total, totalCost, maxTotalCost, subscriptions]
+      properties:
+        conduitId:
+          type: string
+          description: The conduit the gateway manages for your application
+        total:
+          type: integer
+          description: Count of your whole application at Twitch
+          example: 42
+        totalCost:
+          type: integer
+          description: Count of your whole application at Twitch
+          example: 0
+        maxTotalCost:
+          type: integer
+          description: Count of your whole application at Twitch
+          example: 10000
+        subscriptions:
+          type: array
+          description: Only the subscriptions on the gateway's conduit
+          items:
+            $ref: "#/components/schemas/Subscription"
+    PublicSubscriptionRequest:
+      type: object
+      required: [type, condition]
+      description: >-
+        One of the types that need no authorization. `channel.raid` takes `from_broadcaster_user_id` **or**
+        `to_broadcaster_user_id`, `user.update` takes `user_id`, every other type `broadcaster_user_id`.
+      properties:
+        type:
+          type: string
+          enum:
+            - stream.online
+            - stream.offline
+            - channel.update
+            - channel.raid
+            - channel.shared_chat.begin
+            - channel.shared_chat.update
+            - channel.shared_chat.end
+            - user.update
+        version:
+          type: string
+          description: Optional – `2` for `channel.update`, `1` for every other type
+        condition:
+          type: object
+          properties:
+            broadcaster_user_id:
+              type: string
+            from_broadcaster_user_id:
+              type: string
+            to_broadcaster_user_id:
+              type: string
+            user_id:
+              type: string
+    Health:
+      type: object
+      required: [status, version, instanceId, uptime, checks, gateway]
+      properties:
+        status:
+          type: string
+          enum: [ok, degraded]
+        version:
+          type: string
+          description: Version of the gateway
+        instanceId:
+          type: string
+          description: A random id every start of the gateway gets – the start log shows it as well
+        uptime:
+          type: number
+          description: Seconds since the start
+        checks:
+          type: object
+          properties:
+            redis:
+              type: object
+              description: A real `PING` (1 s timeout)
+              properties:
+                ok:
+                  type: boolean
+                latencyMs:
+                  type: number
+            gateway:
+              type: object
+              description: Whether the WebSocket server is listening
+              properties:
+                ok:
+                  type: boolean
+        gateway:
+          type: object
+          properties:
+            connections:
+              type: integer
+              description: Open WebSocket connections of the instance that answers
+            sessions:
+              type: [integer, "null"]
+              description: Sessions (connected or resumable) of the whole gateway – `null` while Redis is unreachable
+            applications:
+              type: [integer, "null"]
+              description: Applications with at least one session – `null` while Redis is unreachable
+            applicationsNearLimit:
+              type: [integer, "null"]
+              description: Apps at 80 % or more of Twitch's subscription limit – `null` while Redis is unreachable
+            applicationsRateLimited:
+              type: [integer, "null"]
+              description: >-
+                Apps whose request bucket is below `TWITCH_RATE_LIMIT_RESERVE` right now – their background work waits
