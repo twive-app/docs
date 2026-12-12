@@ -1,7 +1,7 @@
 {
     "$schema": "https://json.schemastore.org/package.json",
     "name": "twive-docs",
-    "description": "Documentation of the open-source twive tools for developers building on Twitch – docs.twive.app",
+    "description": "Official documentation of all open-source tools powered by twive.app",
     "private": true,
     "author": "aysib07 <dev@aysib07.de>",
     "license": "MIT",
