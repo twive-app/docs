@@ -17,6 +17,7 @@ with AI tools like Claude Code, too.
 - [Commit messages](#commit-messages)
 - [Typical changes](#typical-changes)
 - [What happens after you open a pull request](#what-happens-after-you-open-a-pull-request)
+- [Publishing (maintainers)](#publishing-maintainers)
 - [Working with Claude and other AI tools](#working-with-claude-and-other-ai-tools)
 - [Getting help](#getting-help)
 - [Further reading](#further-reading)
@@ -222,13 +223,33 @@ reference) and a card on the Welcome page (`index.mdx`). Please open a page requ
 
 ## What happens after you open a pull request
 
-1. **Checks** run automatically – *Validate & links* (a strict build and every internal link, anchor and redirect),
+1. **Checks** run automatically – *Validate & links* (a strict build, every internal link, anchor and redirect, and
+   whether the English and German pages match),
    *Commit messages* and the *Dependency review* (no new dependency with a known vulnerability or a copyleft license).
    Red checks show what to fix.
 2. **Review:** a maintainer compares the change with the tool's repository and may ask for changes.
 3. **Merge:** into `dev` with a merge commit.
 4. **Publish:** the maintainers merge `dev` into `main` from time to time – Mintlify publishes `main` to
    [docs.twive.app](https://docs.twive.app) a few minutes later.
+
+## Publishing (maintainers)
+
+Mintlify publishes every push to `main` – there is no publish command, no version and no tag.
+
+1. Open a pull request `dev` → `main`, wait for the checks and merge it with a merge commit.
+2. Watch the build on the Mintlify dashboard under *Publishes* – it takes from 30 seconds to a few minutes. A failed
+   build doesn't replace the site: the live site keeps the last good build, and the error is on that page.
+3. Open the changed pages on [docs.twive.app](https://docs.twive.app) in English and German, and try the search – it
+   only works on the published site. A change isn't published until the live page shows it.
+
+- **Tool changes:** a docs pull request that belongs to a tool's pull request goes to `main` once that tool version is
+  released – the site must not describe behavior nobody can run yet.
+- **Hotfix:** a pull request straight into `main` (or `dev` → `main` if `dev` holds nothing that shouldn't be
+  published yet), then a pull request `main` → `dev` so the fix isn't lost.
+- **Nothing deployed at all:** check that the Mintlify GitHub App can reach this repository and that `main` is the
+  deployment branch in the dashboard's Git settings, then start a deployment by hand from the dashboard.
+- **Dependabot:** minor and patch updates merge into `dev` on their own once the required checks are green – that
+  relies on the branch rules of `dev` requiring *Validate & links*, *Dependency review* and *Commit messages*.
 
 ## Working with Claude and other AI tools
 
@@ -272,8 +293,6 @@ and the [Twitch Dev Docs](https://dev.twitch.tv/docs/eventsub/) are the better p
 
 - [Codebase Structure](https://github.com/twive-app/docs/blob/main/.github/CODEBASE.md) – folders, navigation, writing
   rules, design, sources of truth
-- [Releasing](https://github.com/twive-app/docs/blob/main/.github/RELEASING.md) – how changes get to docs.twive.app
-  (for maintainers)
 - [Mintlify documentation](https://mintlify.com/docs) – components and `docs.json` settings
 - [Security Policy](https://github.com/twive-app/docs/blob/main/.github/SECURITY.md)
 - [Code of Conduct](https://github.com/twive-app/docs/blob/main/.github/CODE_OF_CONDUCT.md)

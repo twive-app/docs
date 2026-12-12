@@ -5,8 +5,8 @@ description: How the twive docs are checked and published – the npm scripts, N
 
 # Build and release
 
-The full maintainer process is in `.github/RELEASING.md`, the contributor setup in `.github/CONTRIBUTING.md`. This
-skill is the summary for changing those parts – keep both in sync with it.
+The contributor setup and the publishing steps are in `.github/CONTRIBUTING.md` (*Set up the project*,
+*Publishing (maintainers)*). This skill is the summary for changing those parts – keep the guide in sync with it.
 
 ## Commands
 
@@ -49,8 +49,8 @@ major version in `.nvmrc` (22). Change both together.
 | `dependabot-auto-merge.yml` | pull requests of Dependabot                       | auto-merge for minor and patch updates                   |
 | `labels.yml`                | change of `.github/labels.yml` on `main`, by hand | syncs the labels                                         |
 
-- The **job names are the required checks** of the branch rules – renaming one means changing the rules, and
-  `RELEASING.md`.
+- The **job names are the required checks** of the branch rules – renaming one means changing the rules and the
+  Contributing Guide.
 - *Validate & links* runs `npm run validate`, `npm run broken-links` and `npm run languages` – the same as
   `npm run check`, so a local pass means a CI pass.
 - *Dependency review* denies GPL/AGPL licenses and high vulnerabilities; *Commit messages* skips Dependabot.

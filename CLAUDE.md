@@ -16,7 +16,7 @@ use them.
 | What the repository is, running it locally     | `README.md`                                                            |
 | Setup for contributors, writing rules, commits | `.github/CONTRIBUTING.md`                                              |
 | Structure and conventions                      | `.github/CODEBASE.md` – an overview; the rules are in the skills below |
-| Publishing, workflows, one-time setup, TODOs   | `.github/RELEASING.md`                                                 |
+| Publishing                                     | `.github/CONTRIBUTING.md` (*Publishing*), skill `build-and-release`    |
 | What the tools do                              | the tool repositories – never this one (`sources-of-truth`)            |
 
 A change that readers, contributors or maintainers notice updates the matching document **in the same change**.

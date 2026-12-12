@@ -1,9 +1,8 @@
 name: Dependabot Auto-Merge
 
 # Minor and patch updates of Dependabot are merged into dev on their own as soon as the required checks are green –
-# auto-merge waits for them. Major updates stay open for a review. Needs "Allow auto-merge" in the repository settings
-# and the ruleset with required checks on dev (see .github/RELEASING.md) – without required checks, it would merge at
-# once.
+# major updates stay open for a review. Relies on the branch rules of dev requiring Validate & links, Dependency
+# review and Commit messages: without them, it would merge at once.
 on:
   pull_request:
 

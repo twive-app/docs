@@ -50,9 +50,8 @@ Every command and how to make a change: the [Contributing Guide](.github/CONTRIB
 
 | Document                                      | Content                                                                           |
 |-----------------------------------------------|-----------------------------------------------------------------------------------|
-| [Contributing](.github/CONTRIBUTING.md)       | Setup, writing rules, commit rules, typical changes, pull requests                |
+| [Contributing](.github/CONTRIBUTING.md)       | Setup, writing rules, commit rules, typical changes, pull requests, publishing    |
 | [Codebase](.github/CODEBASE.md)               | Folders, navigation, design and where each page's facts come from                 |
-| [Releasing](.github/RELEASING.md)             | Publishing to docs.twive.app, workflows, one-time setup, open items (maintainers) |
 | [Security](.github/SECURITY.md)               | Report vulnerabilities privately, not as an issue                                 |
 | [Code of Conduct](.github/CODE_OF_CONDUCT.md) | How we treat each other                                                           |
 
