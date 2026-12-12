@@ -6,8 +6,6 @@
   </picture>
 </p>
 
-<h1 align="center">twive.app Documentation</h1>
-
 <p align="center">
   <strong>
     The documentation of the open-source twive tools for developers building on Twitch – served at
