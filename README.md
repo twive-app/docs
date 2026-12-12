@@ -1,5 +1,9 @@
 <p align="center">
-  <img src="logo/icon.svg" alt="twive.app" width="96"/>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/twive-app/docs/main/.assets/docs-readme-banner.svg">
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/twive-app/docs/main/.assets/docs-readme-banner-dark.svg">
+    <img src="https://raw.githubusercontent.com/twive-app/docs/main/.assets/docs-readme-banner-dark.svg" alt="docs" width="600"/>
+  </picture>
 </p>
 
 <h1 align="center">twive.app Documentation</h1>
