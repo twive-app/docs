@@ -8,7 +8,7 @@
 
 <p align="center">
   <strong>
-    The documentation of the open-source twive tools for developers building on Twitch – served at
+    The official documentation of all open-source tools powered by twive.app - 
     <a href="https://docs.twive.app">docs.twive.app</a>.
   </strong>
 </p>
