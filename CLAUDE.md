@@ -16,7 +16,7 @@ use them.
 | What the repository is, running it locally     | `README.md`                                                            |
 | Setup for contributors, writing rules, commits | `.github/CONTRIBUTING.md`                                              |
 | Structure and conventions                      | `.github/CODEBASE.md` – an overview; the rules are in the skills below |
-| Publishing                                     | `.github/CONTRIBUTING.md` (*Publishing*), skill `build-and-release`    |
+| Publishing                                     | `.github/CONTRIBUTING.md` (*Publishing (maintainers)*)                 |
 | What the tools do                              | the tool repositories – never this one (`sources-of-truth`)            |
 
 A change that readers, contributors or maintainers notice updates the matching document **in the same change**.
@@ -29,7 +29,7 @@ A change that readers, contributors or maintainers notice updates the matching d
 | `writing-pages`     | writing or reviewing any `.mdx` page – style, tables, code examples, components, links                 |
 | `sources-of-truth`  | writing or checking any fact about a tool, or when a tool changed                                      |
 | `design`            | touching appearance settings in `docs.json`, `style.css`, `fonts/`, `logo/`, `images/`, the diagrams   |
-| `build-and-release` | touching `package.json`, `.nvmrc`, `.husky/`, `.mintignore`, `.github/` or publishing                  |
+| `build-and-release` | touching `package.json`, `.nvmrc`, `.husky/` or `.github/`, or when a deploy doesn't arrive            |
 
 ## Commands
 

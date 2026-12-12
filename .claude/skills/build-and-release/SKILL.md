@@ -1,33 +1,25 @@
 ---
 name: build-and-release
-description: How the twive docs are checked and published – the npm scripts, Node.js version (.nvmrc, below 25), the Mintlify CLI package mint and how to update it, husky and commitlint, the GitHub workflows and their required checks, Dependabot, labels, the branches dev and main, publishing through the Mintlify GitHub App, custom domain and dashboard settings. Use when touching package.json, .nvmrc, .husky/, .mintignore, .github/ or when publishing.
+description: The tooling behind the twive docs – the Mintlify CLI package mint and how to update it, the Node.js version (.nvmrc, below 25), where the commit rules are configured, the GitHub workflows and their required checks, their permissions and fork guards, Dependabot, the labels, and what is set up outside the repository (Mintlify GitHub App, deployment branch, custom domain, dashboard). Use when touching package.json, .nvmrc, .husky/, .github/ or when a deploy doesn't arrive.
 ---
 
 # Build and release
 
-The contributor setup and the publishing steps are in `.github/CONTRIBUTING.md` (*Set up the project*,
-*Publishing (maintainers)*). This skill is the summary for changing those parts – keep the guide in sync with it.
+The commands are in `CLAUDE.md`; the setup, the commit rules and the publishing steps (`dev` → `main`, hotfix, tool
+releases) in `.github/CONTRIBUTING.md`; `.mintignore` in `project-structure`. This skill holds what changing the
+tooling needs on top – keep the Contributing Guide in sync with it.
 
-## Commands
+## Mintlify CLI
 
-```bash
-npm install            # the Mintlify CLI, opentype.js, commitlint, husky – and the commit-msg hook
-                       # (no package-lock.json in the repository – it is in .gitignore)
-npm run dev            # mint dev – preview at http://localhost:3000 (--port <n> for another one)
-npm run validate       # mint validate – strict build, docs.json, openapi.yaml
-npm run broken-links   # mint broken-links --check-anchors --check-redirects
-npm run languages      # English and German pages match (scripts/check-languages.mjs)
-npm run check          # all three – before finishing any change
-npm run diagrams -- <Neulis_Neue_Bold.otf> <Neulis_Neue_Regular.otf>
-npm run lint:commits   # commitlint for origin/dev..HEAD
-```
-
-- The CLI package is **`mint`** (not `mintlify`), a devDependency – run it through the scripts or `npx mint`. Current
+- The package is **`mint`** (not `mintlify`), a devDependency – run it through the npm scripts or `npx mint`. Current
   Mintlify guidance: `npx mint instructions <topic>` (e.g. `configure`, `write components`, `publish`,
   `troubleshoot`).
-- **Updating the CLI:** `npm install --save-dev mint@latest`, then `npm run check` and a look at `npm run dev` –
-  `mint update` only updates a global install. Dependabot does it weekly otherwise.
-- The search only works on the published site – there is no index in `mint dev`.
+- **Updating:** `npm install --save-dev mint@latest`, then `npm run check` and a look at `npm run dev` – `mint update`
+  only updates a global install. Dependabot does it weekly otherwise.
+- There is no `package-lock.json` in the repository (`.gitignore`) – `npm install` resolves the ranges of
+  `package.json`, locally and in CI.
+- The search only works on the published site – there is no index in `mint dev`. Never say a change is live before
+  the live page shows it.
 
 ## Node.js
 
@@ -36,24 +28,26 @@ major version in `.nvmrc` (22). Change both together.
 
 ## Commits
 
-`.husky/commit-msg` runs commitlint on every commit (`prepare: husky` installs it with `npm install`). The rules are in
-`package.json` → `commitlint`: the Angular types, header ≤ 120 characters, scope in PascalCase (a warning). The scopes:
-`EventSubGateway`, `Welcome`, `Navigation`, `Design`, `Diagrams` – a new tool adds its own. Dependabot's `build(deps)` /
-`ci(deps)` only warn.
+`.husky/commit-msg` runs commitlint on every commit (`prepare: husky` installs it with `npm install`); the rules are
+in `package.json` → `commitlint`. The scopes are listed in `CLAUDE.md` and the Contributing Guide – a new tool adds
+its own there; commitlint only warns on a scope that isn't PascalCase. Dependabot's `build(deps)` / `ci(deps)` only
+warn.
 
 ## Workflows
 
-| Workflow                    | Runs on                                           | Does                                                     |
-|-----------------------------|---------------------------------------------------|----------------------------------------------------------|
+| Workflow                    | Runs on                                           | Does                                                       |
+|-----------------------------|---------------------------------------------------|------------------------------------------------------------|
 | `ci.yml`                    | push to `main`/`dev`, pull requests, by hand      | *Validate & links*, *Dependency review*, *Commit messages* |
-| `dependabot-auto-merge.yml` | pull requests of Dependabot                       | auto-merge for minor and patch updates                   |
-| `labels.yml`                | change of `.github/labels.yml` on `main`, by hand | syncs the labels                                         |
+| `dependabot-auto-merge.yml` | pull requests of Dependabot                       | auto-merge for minor and patch updates                     |
+| `labels.yml`                | change of `.github/labels.yml` on `main`, by hand | syncs the labels                                           |
 
-- The **job names are the required checks** of the branch rules – renaming one means changing the rules and the
-  Contributing Guide.
+- The **job names are the required checks** of the branch rules of `dev` and `main` – renaming one means changing
+  the rules and the Contributing Guide. Dependabot's auto-merge relies on them: without required checks it would
+  merge at once.
 - *Validate & links* runs `npm run validate`, `npm run broken-links` and `npm run languages` – the same as
   `npm run check`, so a local pass means a CI pass.
-- *Dependency review* denies GPL/AGPL licenses and high vulnerabilities; *Commit messages* skips Dependabot.
+- *Dependency review* denies GPL/AGPL licenses and high vulnerabilities (runtime dependencies – this repository only
+  has development ones); *Commit messages* skips Dependabot.
 - Every job has `timeout-minutes`, workflows default to `permissions: contents: read`, and jobs that write (labels,
   auto-merge) only run in `twive-app` (`github.repository_owner == 'twive-app'`), never in forks.
 - There is no release or deploy workflow – Mintlify deploys by itself.
@@ -66,24 +60,13 @@ major version in `.nvmrc` (22). Change both together.
   `welcome`, `navigation`, `design`, `ci`), status and the closing labels. The issue forms use `bug` and `enhancement`,
   Dependabot `dependencies` and `ci` – keep them.
 
-## Branches and publishing
-
-- Pull requests go against **`dev`**, merged with a merge commit. **`main`** is what the site shows.
-- Publishing is a pull request `dev` → `main`: the Mintlify GitHub App builds every push to `main`; the build shows on
-  the dashboard's *Publishes* page, a failed build keeps the last good one live. Never say a change is live before the
-  live page shows it.
-- Hotfix: a pull request into `main`, then `main` back into `dev`.
-- A docs change that belongs to a tool change is published once that tool version is released.
-
 ## Outside the repository
 
-- Mintlify GitHub App on `twive-app` with *Only select repositories* → `docs` (works with a private repository);
-  deployment branch `main`.
-- Custom domain `docs.twive.app`: the TXT records `_acme-challenge` and `_cf-custom-hostname` first, then the CNAME to
-  `cname.mintlify.builders`.
+Set up once – check these when a deploy doesn't arrive or the domain fails:
+
+- The Mintlify GitHub App on `twive-app` with access to `docs`; deployment branch `main` (dashboard → Git settings).
+- `docs.twive.app`: a CNAME to `cname.mintlify.builders`, verified by the TXT records `_acme-challenge` and
+  `_cf-custom-hostname`.
 - Dashboard: the AI assistant off, no analytics or tracking integrations.
-
-## Files that are no pages
-
-`.mintignore` keeps `CLAUDE.md`, `README.md`, `.github/`, `.claude/`, `.husky/` and `scripts/` off the site –
-Mintlify would otherwise publish their Markdown as hidden pages. Add any new non-documentation Markdown there.
+- GitHub: branch rules on `dev` and `main` with the three required checks, *Allow auto-merge*, the dependency graph,
+  Dependabot alerts and private vulnerability reporting.

@@ -12,7 +12,7 @@ described in the [Contributing Guide](https://github.com/twive-app/docs/blob/mai
 | [`writing-pages`](../.claude/skills/writing-pages/SKILL.md)         | language, guides vs. reference, tables, code examples, components, links, MDX   |
 | [`sources-of-truth`](../.claude/skills/sources-of-truth/SKILL.md)   | which page follows which file of a tool, the example client, tool pull requests |
 | [`design`](../.claude/skills/design/SKILL.md)                       | theme, colors, `style.css`, language switcher, fonts, logo, diagrams, Discord   |
-| [`build-and-release`](../.claude/skills/build-and-release/SKILL.md) | commands, Node.js, the Mintlify CLI, workflows, Dependabot, publishing          |
+| [`build-and-release`](../.claude/skills/build-and-release/SKILL.md) | the Mintlify CLI, Node.js, workflows, Dependabot, labels, setup outside the repo |
 
 **NOTE**: When you change the structure or one of the rules, update its skill in the same pull request – and this
 overview when a section or a skill is added, renamed or removed.
@@ -97,6 +97,7 @@ the tool's pull request, with a docs pull request linked both ways. Which page f
 ## Checks
 
 `npm run check` – `mint validate` (strict build, `docs.json`, the OpenAPI documents), `mint broken-links` (links,
-anchors, redirects) and `npm run languages` (English and German match) – runs before every pull request and in CI. What it can't see – a table that overflows, a code block
-that scrolls, a wrong fact – needs the preview (`npm run dev`) and the review. Workflows and publishing:
-[`build-and-release`](../.claude/skills/build-and-release/SKILL.md).
+anchors, redirects) and `npm run languages` (English and German match) – runs before every pull request and in CI.
+What it can't see – a table that overflows, a code block that scrolls, a wrong fact – needs the preview
+(`npm run dev`) and the review. Workflows: [`build-and-release`](../.claude/skills/build-and-release/SKILL.md);
+publishing: the [Contributing Guide](https://github.com/twive-app/docs/blob/main/.github/CONTRIBUTING.md#publishing-maintainers).
