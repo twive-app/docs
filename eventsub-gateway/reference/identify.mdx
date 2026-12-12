@@ -1,0 +1,126 @@
+---
+title: "IDENTIFY"
+description: "The fields of IDENTIFY (op 1), what the gateway checks, and every answer."
+icon: "id-card"
+---
+
+How to choose the fields – the bot, `subscriptionTypes` and `events` – is explained with examples in the guide
+[IDENTIFY and filters](/eventsub-gateway/guides/identify-and-filters).
+
+## IDENTIFY (op 1)
+
+Send IDENTIFY or RESUME within 30 seconds after connecting (by default), otherwise the connection is closed with `4003`.
+
+```json
+{
+  "op": 1,
+  "d": {
+    "clientId": "your twitch client id",
+    "clientSecret": "your twitch client secret",
+    "botUserId": "123456789",
+    "subscriptionTypes": [
+      "channel.chat.message",
+      "stream.online",
+      "stream.offline"
+    ],
+    "events": ["CHANNEL_CHAT_MESSAGE", "STREAM_ONLINE"]
+  }
+}
+```
+
+| Field               | Required | Description                                                                                                                                                                                                                                                                                              |
+|---------------------|----------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `clientId`          | yes      | Client id of your Twitch application                                                                                                                                                                                                                                                                     |
+| `clientSecret`      | yes      | Client secret – only used to obtain an app access token, the gateway stores a hash, never the secret                                                                                                                                                                                                     |
+| `botUserId`         | no       | User id of your bot account – needed for chat events via the `channel:bot` scope. Omit it to keep the stored value, send `null` to remove it. An unknown user closes the connection with `4004`                                                                                                          |
+| `subscriptionTypes` | no       | Only subscribe to these types for authorized users (dispatch name or EventSub type, up to 250). Omit it to keep the stored value, send `null` for every type the scopes allow. An unknown name – or a type the gateway never creates for a user, e.g. `channel.raid` – closes the connection with `4010` |
+| `events`            | no       | Only receive these events (dispatch name or EventSub type, up to 250). Omit to receive everything. An unknown name closes the connection with `4010` – how it differs from `subscriptionTypes`: [`subscriptionTypes` or `events`?](/eventsub-gateway/guides/identify-and-filters#subscriptiontypes-or-events) |
+| `shard`             | no       | `[id, count]`: only receive the events of the channels whose user id % `count` is `id` – for one application with many channels in several processes, see [sharding](/eventsub-gateway/guides/sharding). Omit to receive every channel. Anything but `0 ≤ id < count ≤ 256` closes the connection with `4013` |
+
+Which types exist and which scope unlocks each one: [event types and scopes](/eventsub-gateway/reference/event-types).
+
+## Field rules
+
+A field that breaks one of these rules closes the connection with `4002` ("Invalid IDENTIFY payload") – before
+anything else is checked:
+
+| Field               | Type                       | Rule                                                                                 |
+|---------------------|----------------------------|--------------------------------------------------------------------------------------|
+| `clientId`          | string                     | 1–64 letters and digits                                                              |
+| `clientSecret`      | string                     | 1–128 characters                                                                     |
+| `botUserId`         | string \| null             | 1–20 digits                                                                          |
+| `subscriptionTypes` | string[] \| null           | at most 250 entries, each 1–100 characters                                           |
+| `events`            | string[]                   | at most 250 entries, each 1–100 characters – `null` is not allowed, omit it instead  |
+| `shard`             | [integer, integer]         | exactly two integers – their range is checked later (`4013`)                         |
+
+Names in `subscriptionTypes` and `events` are case-insensitive and may be given in either form (`channel.cheer` or
+`CHANNEL_CHEER`). The gateway removes duplicates from `subscriptionTypes`, stores them as EventSub types and sorts
+them – that is how READY shows them.
+
+## What the gateway checks
+
+The checks run in this order; the first one that fails decides the answer:
+
+<Steps>
+  <Step title="Already authenticated">
+    IDENTIFY or RESUME was already sent on this connection, or one is still running: closed with `4005`.
+  </Step>
+  <Step title="Failed attempts from your address">
+    Your address sent too many IDENTIFY/RESUME with wrong credentials: closed with `4007` (see
+    [connection limits](/eventsub-gateway/reference/close-codes#connection-limits)).
+  </Step>
+  <Step title="Filters and shard">
+    An unknown name in `events` or `subscriptionTypes` closes with `4010`, an invalid `shard` with `4013`.
+  </Step>
+  <Step title="Too late">
+    The time after connecting (30 seconds by default) ran out before IDENTIFY arrived: closed with `4003`. Once
+    IDENTIFY is accepted, it may take as long as it needs – setting up a large application can take longer than that.
+  </Step>
+  <Step title="Credentials">
+    The gateway asks Twitch for an app access token with `clientId` and `clientSecret`. Wrong credentials close with
+    `4004`; if Twitch can't be reached, you get INVALID_SESSION.
+  </Step>
+  <Step title="Bot">
+    A new `botUserId` – one that differs from the stored bot – is looked up at Twitch. An unknown user closes with
+    `4004`; if Twitch can't answer, the bot is accepted. The same `botUserId` as before, or none, skips the lookup.
+  </Step>
+  <Step title="Setup">
+    The gateway stores `subscriptionTypes`, sets up the conduit and the subscriptions of your application (see
+    [how it works](/eventsub-gateway/overview#how-it-works)). If that fails, you get INVALID_SESSION.
+  </Step>
+  <Step title="READY">
+    The session is created and [READY](/eventsub-gateway/reference/ready) is sent.
+  </Step>
+</Steps>
+
+If your client disconnects while IDENTIFY runs, the new session is dropped right away.
+
+## Answer
+
+The answer is [READY](/eventsub-gateway/reference/ready), or
+[INVALID_SESSION](/eventsub-gateway/reference/connection-lifecycle#invalid_session-op-7) if the application could not
+be set up. Wrong credentials close the connection with `4004`; if Twitch can't be reached to check them, you get
+INVALID_SESSION "Twitch is unavailable, try again later" instead – your credentials are fine, IDENTIFY again after a
+few seconds. (While the gateway still holds a valid app access token for the same secret, it uses that one and a
+Twitch outage doesn't stop the IDENTIFY.)
+
+Every answer other than READY, with its reason or message:
+
+| Answer          | Reason / message                                                 | Cause                                                       |
+|-----------------|------------------------------------------------------------------|-------------------------------------------------------------|
+| close `4002`    | `Invalid IDENTIFY payload`                                       | A field breaks the [field rules](#field-rules)              |
+| close `4005`    | `Already authenticated`                                          | Second IDENTIFY/RESUME on this connection                   |
+| close `4010`    | `Unknown events: …`                                              | Unknown names in `events` (up to 5 are listed)              |
+| close `4010`    | `Invalid subscription types: …`                                  | Unknown or not creatable names in `subscriptionTypes`       |
+| close `4013`    | `Invalid shard [id, count]: needs 0 ≤ id < count ≤ 256`          | `shard` out of range                                        |
+| close `4003`    | `You must IDENTIFY or RESUME within 30 seconds`                  | IDENTIFY came too late                                      |
+| close `4004`    | `Invalid clientId or clientSecret`                               | Twitch rejected the credentials                             |
+| close `4004`    | `Invalid botUserId`                                              | No Twitch user with this id                                 |
+| INVALID_SESSION | `Twitch is unavailable, try again later`                         | Twitch couldn't be reached to check the credentials         |
+| INVALID_SESSION | `Could not set up EventSub for this application, try again later` | The conduit or subscriptions couldn't be set up            |
+| INVALID_SESSION | `Service temporarily unavailable, try again later`               | The gateway's own storage (Redis) failed                    |
+
+After INVALID_SESSION the connection stays open: wait 1–5 seconds and IDENTIFY again on it. A `4004` counts as a failed
+attempt of your address, an INVALID_SESSION doesn't.
+
+All close codes: [close codes](/eventsub-gateway/reference/close-codes).

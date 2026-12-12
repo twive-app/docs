@@ -1,0 +1,150 @@
+---
+title: "Voraussetzungen"
+description: "Was du brauchst, um dein eigenes EventSub Gateway zu betreiben – und wie es aufgebaut ist."
+icon: "list-check"
+---
+
+import SelfHostedOnly from "/snippets/de/eventsub-gateway/self-hosted-only.mdx";
+
+<SelfHostedOnly />
+
+Betreibe dein eigenes EventSub Gateway – vom leeren Server bis zum ersten Event in einem Client. Das Protokoll, das
+deine Apps sprechen, steht in der [Referenz](/de/eventsub-gateway/reference/payloads-and-opcodes); jede Variable steht
+unter [Variablen](/de/eventsub-gateway/configuration/variables).
+
+## Warum selbst hosten {#why-self-host}
+
+Die Cloud unter `gateway.twive.app` braucht nichts von dir (siehe
+[Cloud oder selbst gehostet](/de/eventsub-gateway/cloud-or-self-hosted)). Betreibe dein eigenes Gateway für:
+
+- **Deine eigene Domain.** Clients verbinden sich mit `wss://gateway.example.com/?v=1` (oder einer Domain für alles),
+  hinter deinem eigenen Reverse Proxy – siehe [Reverse Proxy und TLS](/de/eventsub-gateway/self-hosting/reverse-proxy).
+- **Dein eigenes Redis.** Redis ist der einzige Datenspeicher des Gateways – Anwendungen mit ihren Tokens, Nutzer,
+  öffentliche Subscriptions, Sessions und Verbindungen. Betreibst du das Gateway, bleiben diese Daten in deinem Redis –
+  siehe [Redis](/de/eventsub-gateway/configuration/redis).
+- **Deine eigenen Limits.** Jedes Limit und jeder Timeout ist eine Umgebungsvariable: das Heartbeat-Intervall, der
+  Resume-Timeout, der Replay-Buffer, das Nachrichtenlimit, Verbindungen pro Adresse, inaktive Apps und der Anteil an
+  Twitchs Rate Limit, den das Gateway nutzt – siehe [Variablen](/de/eventsub-gateway/configuration/variables).
+- **Mehrere Instanzen.** Beliebig viele Instanzen auf demselben Redis verhalten sich wie ein Gateway – für mehr
+  Verbindungen oder für Updates und Abstürze ohne Lücke – siehe
+  [mehrere Instanzen](/de/eventsub-gateway/self-hosting/several-instances).
+- **Auf deinem eigenen Rechner.** Um eine App zu entwickeln, betreibst du das Gateway lokal mit einem Tunnel statt
+  einem Server – siehe [auf deinem eigenen Rechner](/de/eventsub-gateway/self-hosting/docker-compose#on-your-own-computer).
+
+## Überblick {#overview}
+
+Twitch liefert die EventSub-Events jeder verbundenen App an den Webhook des Gateways (über einen Conduit pro App). Das
+Gateway prüft sie und leitet sie über einen WebSocket an die Clients der App weiter – die Apps brauchen keinen eigenen
+öffentlichen Endpunkt.
+
+Das Gateway lauscht auf zwei Ports:
+
+<img src="/images/diagrams/de/self-hosting-layout.svg" alt="Aufbau eines selbst gehosteten Gateways: Twitch und deine Apps erreichen den Reverse Proxy über TLS, der Proxy leitet api.example.com an SERVER_PORT und gateway.example.com an GATEWAY_PORT weiter, das Gateway nutzt ein Redis, das nie öffentlich ist" />
+
+| Port           | Standard | Bedient                                                                                                                                                                                 | Öffentlich?                                                             |
+|----------------|----------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------|
+| `SERVER_PORT`  | `3000`   | `POST /twitch/webhook/callback` (Twitch), `/twitch/subscriptions` (deine Apps, siehe [HTTP-API](/de/eventsub-gateway/guides/subscribing-to-other-channels#listing-subscriptions)), `GET /health` und `GET /metrics` (Überwachung) | der Webhook: **ja, über HTTPS auf Port 443** – Twitch ruft nichts anderes auf |
+| `GATEWAY_PORT` | `3001`   | das WebSocket-Gateway für die Clients deiner Apps                                                                                                                                       | **ja**, als `wss://` über deinen Reverse Proxy                          |
+
+<Warning>
+  Keiner der beiden Ports sollte direkt aus dem Internet erreichbar sein – stell beide hinter einen Reverse Proxy, der
+  TLS terminiert. Redis ist nie öffentlich.
+</Warning>
+
+**Eine Instanz oder mehrere:** Eine Instanz reicht für die meisten Setups und ist das, was `compose.yml` standardmäßig
+startet. Mehrere Instanzen auf demselben Redis verhalten sich wie ein Gateway – für mehr Verbindungen oder für Updates
+und Abstürze ohne Lücke. Wo sich die Einrichtung unterscheidet, zeigen diese Seiten es in zwei Tabs, **Eine Instanz**
+und **Mehrere Instanzen**; wie die Instanzen zusammenarbeiten, beschreibt
+[mehrere Instanzen](/de/eventsub-gateway/self-hosting/several-instances).
+
+## Der Webhook {#the-webhook}
+
+Twitch sendet jedes Event jeder App an `TWITCH_WEBHOOK_CALLBACK_URL` – das Gateway setzt den Conduit-Shard jeder App
+auf diese URL mit angehängtem `?client_id=<client id>`. Das Gateway prüft jede Anfrage in dieser Reihenfolge und
+antwortet schnell; das Event selbst wird nach der Antwort verarbeitet:
+
+| Anfrage                                                    | Antwort                                                                                  |
+|------------------------------------------------------------|------------------------------------------------------------------------------------------|
+| Body größer als 1 MB                                       | `413`                                                                                    |
+| `Twitch-Eventsub-Message-*`-Header fehlen                  | `403` – Log `Rejected: EventSub headers missing (403)`                                   |
+| Signatur passt nicht zu `TWITCH_WEBHOOK_SECRET`            | `403` – Log `Rejected: invalid signature (403) – TWITCH_WEBHOOK_SECRET changed?`         |
+| Body ist kein JSON                                         | `400`                                                                                    |
+| Verifizierung (Twitch prüft einen neuen Shard)             | `200` mit der Challenge – Log `Verification challenge answered`                          |
+| Vor mehr als 10 Minuten gesendet                           | `204`, verworfen – Log `Dropped: older than 10 minutes`                                  |
+| Keine gültige `client_id` in der URL                       | `204`, verworfen – Log `Dropped: callback URL without a valid client_id`                 |
+| Die App hat keinen Conduit (inaktiv oder unbekannt)        | `410` – Twitch deaktiviert dann den Shard, siehe [inaktive Apps](/de/eventsub-gateway/configuration/limits#inactive-apps) |
+| Schon zugestellt (Twitch versucht es erneut)               | `204`, verworfen                                                                         |
+| Benachrichtigung oder Widerruf                             | `204` – an die Clients der App weitergeleitet                                            |
+
+Die Signatur ist ein HMAC-SHA256 über Message-ID, Zeitstempel und den rohen Body, verglichen in konstanter Zeit – ein
+Proxy vor dem Gateway muss den Body unverändert weitergeben.
+
+Alle 5 Minuten prüft das Gateway den Shard jeder App, die Clients hat (verbunden oder kurz vor einem RESUME). Einen
+Shard, der (nicht mehr) auf `TWITCH_WEBHOOK_CALLBACK_URL` zeigt, setzt es wieder darauf, und Twitch verifiziert ihn.
+Schlägt das bei der nächsten Prüfung immer noch fehl, zeigt das Log `Twitch can't verify the webhook – check
+TWITCH_WEBHOOK_SECRET and that TWITCH_WEBHOOK_CALLBACK_URL is reachable over HTTPS`.
+
+## Voraussetzungen {#requirements}
+
+- Ein Server mit **Docker** und Docker Compose v2 – oder Linux (x64 oder arm64, glibc) für die
+  [eigenständige Programmdatei](/de/eventsub-gateway/self-hosting/without-docker).
+- Eine **Domain** (oder zwei Subdomains), die auf den Server zeigt, und ein Reverse Proxy mit TLS – z. B. Caddy, Nginx
+  oder Nginx Proxy Manager. Nur ausprobieren oder eine App entwickeln? Auf
+  [deinem eigenen Rechner](/de/eventsub-gateway/self-hosting/docker-compose#on-your-own-computer) ersetzt ein Tunnel
+  Server, Domain und Proxy.
+- **Redis ≥ 7.2 mit Persistenz (AOF)** – der einzige Datenspeicher. `compose.yml` bringt eins mit. Ohne Persistenz
+  vergisst ein Neustart von Redis jede App: Jede App bekommt bei ihrem nächsten IDENTIFY einen neuen Conduit, der die
+  Nutzer vom alten übernimmt. Siehe [Redis](/de/eventsub-gateway/configuration/redis).
+- **Keine eigene Twitch-Anwendung.** Jede App, die sich verbindet, bringt ihre eigene Client-ID und ihr eigenes Secret
+  mit; das Gateway legt damit den Conduit und die Subscriptions an.
+
+## Betriebsarten {#ways-to-run-it}
+
+<Columns cols={3}>
+  <Card title="Docker Compose" icon="docker" href="/de/eventsub-gateway/self-hosting/docker-compose">
+    Das Gateway, ein Load Balancer und ein Redis mit Persistenz.
+  </Card>
+  <Card title="Ohne Docker" icon="linux" href="/de/eventsub-gateway/self-hosting/without-docker">
+    Eigenständige Programmdateien für Linux und eine systemd-Unit.
+  </Card>
+  <Card title="Pelican Panel" icon="egg" href="/de/eventsub-gateway/self-hosting/pelican">
+    Ein Server aus dem Egg von eventsub-gateway.
+  </Card>
+</Columns>
+
+## Starten und Stoppen {#starting-and-stopping}
+
+Wie auch immer es läuft, das Gateway verhält sich gleich. **Beim Start** liest es die
+[Variablen](/de/eventsub-gateway/configuration/variables), verbindet sich mit Redis (oder versucht es weiter, siehe
+[Redis](/de/eventsub-gateway/configuration/redis#connection)) und öffnet beide Ports. Das Log endet mit
+`Gateway is now running!`. Ein Port, der schon belegt ist, bricht den Start ab mit `Could not start the HTTP server`
+oder `Could not start the WebSocket server`.
+
+**Bei `SIGTERM` oder `SIGINT`** (`docker compose stop`, `systemctl stop`, *Stop* im Panel) fährt es in dieser
+Reihenfolge herunter:
+
+<Steps>
+  <Step title="Die Hintergrundarbeit stoppen">
+    Kein geplanter Job (Conduit-Prüfung, Aufräumen …) startet erneut, der Health-Push stoppt, und Arbeit, die auf
+    Twitchs Request-Bucket wartet, endet.
+  </Step>
+  <Step title="Die Clients übergeben">
+    Der WebSocket-Port nimmt keine neuen Verbindungen an. Jeder Client bekommt RECONNECT und wird mit `1012`
+    ("Gateway is restarting, please resume") geschlossen – seine Session bleibt in Redis fortsetzbar. Das Gateway
+    wartet höchstens 2 Sekunden, bis die Clients schließen.
+  </Step>
+  <Step title="Die Webhooks abschließen">
+    Der HTTP-Port schließt; Events, auf die Twitch schon eine Antwort bekommen hat, werden noch bis zu 5 Sekunden
+    verarbeitet.
+  </Step>
+  <Step title="Gehen">
+    Die Instanz entfernt ihr Lebenszeichen aus Redis, damit andere Instanzen sofort übernehmen, und schließt die
+    Verbindungen zu Redis.
+  </Step>
+</Steps>
+
+Es beendet sich mit Code `0` – oder `1` nach einem Absturz oder einer
+[ungültigen Konfiguration](/de/eventsub-gateway/configuration/variables#errors-on-startup). Das Ganze dauert ein paar
+Sekunden; `compose.yml` und die [systemd-Unit](/de/eventsub-gateway/self-hosting/without-docker) geben 15 Sekunden,
+bevor sie den Prozess beenden. Die Clients verbinden sich neu und machen RESUME – auf einer anderen Instanz oder auf
+dieser nach dem Neustart, innerhalb von `GATEWAY_RESUME_TIMEOUT` (standardmäßig 2 Minuten).

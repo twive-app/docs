@@ -1,0 +1,144 @@
+---
+title: "Aktualisieren"
+description: "Das Gateway aktualisieren – eine Instanz oder mehrere –, eine Version festlegen, zurückgehen und einen Image-Tag wählen."
+icon: "cloud-arrow-down"
+---
+
+import SelfHostedOnly from "/snippets/de/eventsub-gateway/self-hosted-only.mdx";
+
+<SelfHostedOnly />
+
+## Aktualisieren {#updating}
+
+<Tabs>
+  <Tab title="Eine Instanz">
+    ```bash
+    docker compose pull eventsub-gateway
+    docker compose up -d eventsub-gateway
+    ```
+
+    Der alte Container bekommt SIGTERM: Er sendet RECONNECT an jeden Client, hält ihre Sessions in Redis fortsetzbar und
+    beendet sich innerhalb weniger Sekunden. Die Clients verbinden sich mit dem neuen, machen RESUME und bekommen die
+    verpassten Events – sie sind die paar Sekunden dazwischen offline. Ohne Docker: Ersetze die Programmdatei und führe
+    `sudo systemctl restart eventsub-gateway` aus.
+  </Tab>
+  <Tab title="Mehrere Instanzen">
+    Aktualisiere sie nacheinander – die Clients jeder Instanz machen in der Zeit RESUME auf den anderen, nichts geht
+    verloren. Eine stoppende Instanz nimmt keine neuen Verbindungen an, der Load Balancer schickt die neu verbindenden
+    Clients also an die anderen Instanzen.
+
+    - **`compose.yml`:** `docker compose up -d` ersetzt alle Instanzen auf einmal – wie eine Instanz. Ohne Lücke
+      startet das Plugin [docker rollout](https://github.com/wowu/docker-rollout) so viele neue Instanzen wie laufen,
+      wartet, bis sie gesund sind, und stoppt erst dann die alten:
+      ```bash
+      docker compose pull eventsub-gateway
+      docker rollout eventsub-gateway
+      ```
+    - **Ohne Docker:** Ersetze die Programmdatei, dann `sudo systemctl restart eventsub-gateway@1`, warte, bis sie
+      gesund ist, dann die nächste.
+    - **Pelican Panel:** Starte die Server nacheinander neu.
+  </Tab>
+</Tabs>
+
+<Warning>
+  Das funktioniert, solange beide Versionen dasselbe Cluster-Protokoll teilen – die Release Notes sagen, wann eine
+  Major-Version es erhöht. Dann stoppe zuerst jede Instanz und starte danach die neuen: Eine Instanz weigert sich,
+  neben einer mit anderem Cluster-Protokoll zu starten (Exit-Code 1, Fehler
+  `Another gateway version runs on this Redis database`), und Docker oder systemd starten sie immer wieder neu, bis
+  die alten weg sind.
+</Warning>
+
+Die Daten in Redis behalten das Protokoll, mit dem sie geschrieben wurden, eine Version mit einem anderen startet also
+auch darauf nicht (`The data in this Redis database is from another gateway version`) – die Release Notes einer
+solchen Version sagen, wie ihre Daten migriert werden. Eine Gateway-Version aus der Zeit, bevor mehrere Instanzen
+unterstützt wurden, lässt sich nicht erkennen – stoppe sie, bevor die erste neue startet.
+
+Um eine Version festzulegen, nimm den Image-Tag `vX.Y.Z` statt `latest` (siehe [Image-Tags](#image-tags)).
+
+## Vorher und nachher {#before-and-after}
+
+<Steps>
+  <Step title="Die Release Notes lesen">
+    Die [Release Notes](https://github.com/twive-app/eventsub-gateway/releases) listen jede Änderung – und sagen, wann
+    eine Version das Cluster-Protokoll erhöht oder sonst etwas von dir braucht.
+  </Step>
+  <Step title="Ein Backup machen">
+    Optional, aber billig: Ein [Snapshot von Redis](/de/eventsub-gateway/operations/backups#taking-a-snapshot) lässt dich
+    zu den Daten zurückgehen, wie sie waren.
+  </Step>
+  <Step title="Aktualisieren">
+    Wie oben.
+  </Step>
+  <Step title="Prüfen">
+    `GET /health` zeigt die neue `version` und `"status": "ok"`; das Start-Log zeigt `Starting` mit der Version und
+    endet mit `Gateway is now running!`. `docker compose ps` zeigt den Container als `healthy`.
+  </Step>
+</Steps>
+
+Die Clients deiner Apps brauchen für ein Update nichts: Sie bekommen RECONNECT, machen RESUME und empfangen, was sie
+verpasst haben – solange innerhalb von `GATEWAY_RESUME_TIMEOUT` (standardmäßig 2 Minuten) nach dem Stopp der alten eine
+neue Instanz läuft. Sonst sind ihre Sessions weg und sie senden erneut IDENTIFY.
+
+## Eine Version festlegen {#pin-a-version}
+
+`latest` folgt jedem Release. Um nach deinem eigenen Zeitplan zu aktualisieren, setze in `compose.yml` einen festen
+Tag:
+
+```yaml
+services:
+  eventsub-gateway:
+    image: ghcr.io/twive-app/eventsub-gateway:v1.2.3
+```
+
+Ein Update ist dann: Tag ändern, `docker compose pull eventsub-gateway`, `docker compose up -d`. Im Pelican Panel wählt
+das *Docker image* des Servers zwischen *Stable*, *Beta* und *Development* (siehe [Image-Tags](#image-tags)). Ohne
+Docker ist die Version die Programmdatei, die du heruntergeladen hast – `eventsub-gateway --version` zeigt sie.
+
+<Tabs>
+  <Tab title="Eine Instanz">
+    Ohne Docker: Lade die neue Programmdatei herunter und prüfe sie wie unter
+    [ohne Docker](/de/eventsub-gateway/self-hosting/without-docker), ersetze `/usr/local/bin/eventsub-gateway`, dann
+    `sudo systemctl restart eventsub-gateway`.
+  </Tab>
+  <Tab title="Mehrere Instanzen">
+    Ohne Docker auf einem Host teilen sich alle Instanzen die Programmdatei – ersetze sie einmal und starte sie dann
+    nacheinander neu (`eventsub-gateway@1`, warten, bis gesund, `eventsub-gateway@2` …). Eine laufende Instanz behält
+    die Version, mit der sie gestartet ist, bis zu ihrem Neustart.
+  </Tab>
+</Tabs>
+
+## Zurückgehen {#going-back}
+
+Zurückgehen funktioniert wie ein Update – der ältere Tag oder die ältere Programmdatei –, solange beide Versionen
+dasselbe Cluster-Protokoll haben. Über eine Änderung des Cluster-Protokolls hinweg geht es nicht: Die ältere Version
+lehnt Daten ab, die mit dem neueren Protokoll geschrieben wurden
+(`The data in this Redis database is from another gateway version`). Dann ist der Weg zurück das
+[Backup](/de/eventsub-gateway/operations/backups#restoring), das du vor dem Update gemacht hast.
+
+## Image-Tags {#image-tags}
+
+Das Image `ghcr.io/twive-app/eventsub-gateway` (`linux/amd64`, `linux/arm64`) enthält nichts außer dem Gateway,
+kompiliert zu einer Programmdatei auf `gcr.io/distroless/cc-debian13:nonroot` – keine Shell, kein Paketmanager, läuft
+als Nicht-Root-Nutzer.
+
+| Image-Tag               | Inhalt                                                                                                    | Version (Start-Log, `/health`) |
+|-------------------------|-----------------------------------------------------------------------------------------------------------|--------------------------------|
+| `latest`                | neuestes veröffentlichtes Release ohne Vorabversion; wöchentlich neu gebaut (Basis-Image)                 | `1.2.3`                        |
+| `v1.2.3`                | genau dieses Release (auch Vorabversionen wie `v1.3.0-rc.1`), wöchentlich neu gebaut, solange es das neueste Release ist | `1.2.3`         |
+| `alpha` / `beta` / `rc` | neueste Vorabversion dieses Kanals (z. B. `v1.3.0-beta.2`)                                                | `1.3.0-beta.2`                 |
+| `dev`                   | neuester Commit auf `dev` (Entwicklung, geht kaputt)                                                      | `1.2.3-dev.<commit>`           |
+
+Lokale Builds (`docker compose up --build`) melden die Version `0.0.0`. Die Version eines Images:
+`docker run --rm ghcr.io/twive-app/eventsub-gateway:latest --version`.
+
+## Versionen {#versions}
+
+Jedes Release listet seine Änderungen in den [Release Notes](https://github.com/twive-app/eventsub-gateway/releases).
+
+Das Image ist `ghcr.io/twive-app/eventsub-gateway`; der Tag wählt den Kanal:
+
+| Kanal        | Tag                               | Für                                                          |
+|--------------|-----------------------------------|--------------------------------------------------------------|
+| Stable       | `latest` oder ein fester `vX.Y.Z` | Produktion – leg `vX.Y.Z` fest, um nach eigenem Zeitplan zu aktualisieren |
+| Vorabversion | `beta`, `rc`, `alpha`             | die nächste Version ausprobieren                             |
+| Entwicklung  | `dev` (neuester Commit auf `dev`) | Testen – kann jederzeit kaputtgehen                          |

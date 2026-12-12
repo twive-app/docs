@@ -1,0 +1,37 @@
+name: Dependabot Auto-Merge
+
+# Minor and patch updates of Dependabot are merged into dev on their own as soon as the required checks are green –
+# major updates stay open for a review. Relies on the branch rules of dev requiring Validate & links, Dependency
+# review and Commit messages: without them, it would merge at once.
+on:
+  pull_request:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  auto_merge:
+    name: Enable auto-merge for minor and patch updates
+
+    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.repository_owner == 'twive-app'
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 5
+
+    steps:
+      - name: Fetch Dependabot metadata
+        id: metadata
+        uses: dependabot/fetch-metadata@v3
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      # Major updates stay open for a manual review. A group counts as major when one of its updates is.
+      # Merged with a merge commit, like every pull request.
+      - name: Enable auto-merge
+        if: steps.metadata.outputs.update-type != 'version-update:semver-major'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: gh pr merge --auto --merge "$PR_URL"

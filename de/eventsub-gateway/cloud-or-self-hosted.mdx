@@ -1,0 +1,94 @@
+---
+title: "Cloud oder selbst gehostet"
+description: "Die Unterschiede zwischen der Cloud unter gateway.twive.app und deinem eigenen Gateway – und welche Variante zu dir passt."
+icon: "scale-balanced"
+---
+
+Das EventSub Gateway läuft auf zwei Arten: als **Cloud** unter `gateway.twive.app`, betrieben von twive, oder **selbst
+gehostet** auf deinem eigenen Server. Beides ist dieselbe Software und spricht dasselbe
+[Protokoll](/de/eventsub-gateway/reference/payloads-and-opcodes) – ein Client, der für die eine Variante geschrieben
+ist, funktioniert mit der anderen, nur die URL ändert sich. Der Unterschied ist, wer es betreibt.
+
+## Auf einen Blick {#at-a-glance}
+
+|                         | Cloud                                 | Selbst gehostet                                            |
+|-------------------------|---------------------------------------|------------------------------------------------------------|
+| Start                   | verbinden – nichts einzurichten       | ein Server, eine Domain, ein Reverse Proxy mit TLS, Redis  |
+| WebSocket               | `wss://gateway.twive.app`             | deine Domain, z. B. `wss://gateway.example.com`            |
+| HTTP-API                | `https://api.twive.app`               | deine Domain, z. B. `https://api.example.com`              |
+| Updates, Überwachung    | macht twive                           | deine Sache                                                |
+| Limits und Timeouts     | legt twive fest – noch nicht veröffentlicht | deine – jedes ist eine Variable                      |
+| Daten deiner App        | im Redis der Cloud                    | in deinem Redis                                            |
+
+{/* TODO: cloud limits – connections per address, payload rate, resume timeout, replay buffer size, inactive-app
+    days. None of these are stated for gateway.twive.app in the sources. */}
+{/* TODO: cloud pricing and plans – not in the sources. */}
+{/* TODO: cloud availability / SLA and status page – not in the sources. */}
+
+## Cloud {#cloud}
+
+**Was du bekommst:** Du verbindest dich mit `wss://gateway.twive.app/?v=1` und sendest IDENTIFY – der
+[Schnellstart](/de/eventsub-gateway/quickstart) führt dich von einer neuen Twitch-Anwendung bis zum ersten Event. Es
+gibt keinen Server, keine Domain, keinen Reverse Proxy und kein Redis zu betreiben, und twive aktualisiert und
+überwacht das Gateway.
+
+**Worauf du verzichtest:** Die Limits und Timeouts sind die von twive, nicht deine, und die Daten deiner Anwendung –
+ihr App Access Token, ein Hash ihres Client Secrets, ihre autorisierten Nutzer und Subscriptions – liegen im Redis der
+Cloud.
+
+**Die Cloud passt zu dir, wenn:**
+
+- du das Gateway ausprobieren oder eine App entwickeln willst,
+- du lieber deine App baust, als ein Gateway zu betreiben – Updates, Überwachung, Backups,
+- du keine eigenen Limits oder Timeouts brauchst.
+
+## Selbst gehostet {#self-hosted}
+
+**Was du bekommst:** das Gateway auf deiner Domain, seine Daten in deinem Redis und jedes Limit und jeden Timeout unter
+deiner Kontrolle – den Resume-Timeout, den Replay-Buffer, Verbindungen pro Adresse, den Anteil an Twitchs Rate Limit,
+den das Gateway nutzt (siehe [Variablen](/de/eventsub-gateway/configuration/variables)). Mehrere Instanzen auf einem
+Redis verhalten sich wie ein Gateway – für mehr Verbindungen und für Updates und Abstürze ohne Lücke. Während du
+entwickelst, läuft es auch auf deinem eigenen Rechner mit einem Tunnel.
+
+**Was es braucht:** einen Server mit Docker (oder Linux für die eigenständige Programmdatei), eine Domain mit Reverse
+Proxy und TLS und Redis mit Persistenz – und du hältst alles am Laufen: Updates, Überwachung und Backups sind deine
+Sache. Siehe [Voraussetzungen](/de/eventsub-gateway/self-hosting/requirements).
+
+**Selbst hosten passt zu dir, wenn:**
+
+- die Tokens und Nutzer deiner App auf deiner eigenen Infrastruktur bleiben müssen,
+- du andere Limits brauchst – z. B. viele Shards von einer Adresse, einen längeren Resume-Timeout oder einen größeren
+  Replay-Buffer,
+- du mehrere Instanzen für die Verfügbarkeit willst,
+- du ohnehin Server betreibst und das Gateway neben deiner App haben willst.
+
+## Welche Variante? {#which-one}
+
+| Deine Situation                                     | Fang an mit                                                                         |
+|-----------------------------------------------------|-------------------------------------------------------------------------------------|
+| Gateway ausprobieren, eine App entwickeln           | der Cloud – [Schnellstart](/de/eventsub-gateway/quickstart)                         |
+| Keine eigenen Server, keine besonderen Limits       | der Cloud                                                                           |
+| Tokens und Nutzer müssen bei dir bleiben            | selbst gehostet – [Voraussetzungen](/de/eventsub-gateway/self-hosting/requirements) |
+| Andere Limits, mehrere Instanzen                    | selbst gehostet – [Voraussetzungen](/de/eventsub-gateway/self-hosting/requirements) |
+
+Unsicher? Fang mit der Cloud an – dein Client ändert sich nicht, wenn du wechselst.
+
+## Was gleich bleibt {#what-stays-the-same}
+
+Opcodes, Payloads, Felder und ihre Grenzen, Close Codes, Gateway-Events, die Scopes je Event-Typ, die HTTP-API und
+Twitchs eigenes Rate Limit sind bei beiden gleich. Anleitungen und Referenz zeigen die URLs der Cloud; auf deinem
+eigenen Gateway nimmst du deine Domain.
+
+Werte, die diese Seiten als **standardmäßig** angeben, sind die Standardwerte eines selbst gehosteten Gateways – die
+der Cloud sind noch nicht veröffentlicht. Schreib deinen Client so, dass er mit jedem Wert funktioniert: Nimm
+`heartbeatInterval` aus HELLO, mach RESUME direkt nach einem Verbindungsabbruch, beantworte INVALID_SESSION mit einem
+neuen IDENTIFY und warte bei `4007` mit Backoff (siehe [Sessions und Resume](/de/eventsub-gateway/guides/sessions-and-resume)).
+
+## Wechseln {#switching}
+
+Ändere die WebSocket-URL und, falls du sie nutzt, die URL der HTTP-API – sonst nichts an deinem Client. Jedes Gateway
+hat seine eigenen Daten und seinen eigenen Conduit: Es erfährt von deinen Nutzern nur über `user.authorization.grant`,
+deshalb müssen Nutzer, die deine Anwendung vor ihrer ersten Verbindung mit dem neuen Gateway autorisiert haben, sie
+erneut autorisieren (siehe [eine App verbinden](/de/eventsub-gateway/overview#connect-an-app)). Subscriptions für
+andere Kanäle, die du mit [`POST /twitch/subscriptions`](/de/eventsub-gateway/guides/subscribing-to-other-channels)
+angelegt hast, legst du auf dem neuen Gateway erneut an.

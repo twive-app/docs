@@ -1,0 +1,24 @@
+# Dependencies – no lockfile in the repository: npm install resolves the ranges of package.json
+node_modules/
+package-lock.json
+
+# Mintlify
+.mintlify/cache/
+.mint/
+
+# Logs
+npm-debug.log*
+*.log
+
+# OS and editors
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Environment
+.env
+.env.*
+
+# Personal Claude Code settings
+.claude/settings.local.json

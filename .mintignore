@@ -1,0 +1,8 @@
+# Files of the repository that are no pages – without this, Mintlify publishes every Markdown file it finds
+# (README.md and CONTRIBUTING.md excepted).
+CLAUDE.md
+README.md
+.github/
+.claude/
+.husky/
+scripts/

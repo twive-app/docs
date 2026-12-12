@@ -1,0 +1,103 @@
+name: Continuous Integration
+
+on:
+  push:
+    branches:
+      - main
+      - dev
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to the same pull request cancels the run that is still going; pushes to main/dev always finish.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # The same checks Mintlify needs to deploy: a strict build with the OpenAPI document, and no internal link, anchor or
+  # redirect that points nowhere.
+  check:
+    name: Validate & links
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      # .nvmrc – the Mintlify CLI doesn't run on Node.js 25.
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+
+      # No package-lock.json in the repository – npm install resolves the ranges of package.json.
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Validate (content, OpenAPI, strict build)
+        run: npm run validate
+
+      - name: Broken links, anchors and redirects
+        run: npm run broken-links
+
+      - name: English and German pages match
+        run: npm run languages
+
+  # New dependencies of a pull request with known vulnerabilities (high or worse) or a license that isn't permissive.
+  dependencies:
+    name: Dependency review
+
+    if: github.event_name == 'pull_request'
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Dependency review
+        uses: actions/dependency-review-action@v5.0.1
+        with:
+          fail-on-severity: high
+          deny-licenses: GPL-2.0-only, GPL-2.0-or-later, GPL-3.0-only, GPL-3.0-or-later, AGPL-3.0-only, AGPL-3.0-or-later
+
+  # Pull requests are merged with a merge commit, so every commit lands on dev – each one is checked, also for forks.
+  # Merge commits are skipped (commitlint defaultIgnores).
+  commits:
+    name: Commit messages
+
+    # Dependabot writes its own messages (build/ci with long bodies).
+    if: github.event_name == 'pull_request' && github.actor != 'dependabot[bot]'
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+
+      # No package-lock.json in the repository – npm install resolves the ranges of package.json.
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Commitlint
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: npx commitlint --from "$BASE" --to "$HEAD" --verbose

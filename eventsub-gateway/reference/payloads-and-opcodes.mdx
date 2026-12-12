@@ -1,0 +1,74 @@
+---
+title: "Payloads and opcodes"
+description: "The JSON frames of the gateway and the opcodes they carry."
+icon: "brackets-curly"
+---
+
+Your client talks to the gateway over one WebSocket – how to connect is on
+[connection lifecycle](/eventsub-gateway/reference/connection-lifecycle). Everything on it is a frame with an opcode.
+
+## Payloads
+
+Every frame is a JSON text message. What you send may be up to 4 KiB by default (`GATEWAY_MAX_PAYLOAD_SIZE`) – the frames
+of the server have no such limit, an event is as large as Twitch sent it.
+
+| Field | Type            | Description                                          |
+|-------|-----------------|------------------------------------------------------|
+| `op`  | integer         | [Opcode](#opcodes)                                   |
+| `d`   | any \| null     | Payload data                                         |
+| `s`   | integer \| null | Sequence number – only for sequenced DISPATCH events |
+| `t`   | string \| null  | Event name – only for DISPATCH                       |
+
+The server always sends all four fields; you only need to send `op` and `d`.
+
+## Opcodes
+
+| Code | Name            | Direction | Description                                      |
+|------|-----------------|-----------|--------------------------------------------------|
+| 0    | HELLO           | ←         | Sent right after connecting                      |
+| 1    | IDENTIFY        | →         | Start a new session                              |
+| 2    | RESUME          | →         | Resume a disconnected session                    |
+| 3    | DISPATCH        | ←         | An event was dispatched                          |
+| 4    | HEARTBEAT       | →         | Keep the connection alive                        |
+| 5    | HEARTBEAT_ACK   | ←         | Acknowledges a HEARTBEAT                         |
+| 6    | RECONNECT       | ←         | Reconnect and RESUME (e.g. the gateway restarts) |
+| 7    | INVALID_SESSION | ←         | IDENTIFY/RESUME did not work, IDENTIFY again     |
+
+Your client sends only IDENTIFY, RESUME and HEARTBEAT. Any other opcode – also one the server sends – closes the
+connection with `4001`.
+
+## How the server reads a frame
+
+Every frame you send goes through these checks, in order. The first that fails closes the connection:
+
+| Check                                                                  | Close code | Reason                                  |
+|------------------------------------------------------------------------|------------|-----------------------------------------|
+| Within the rate limit (120 per minute by default) – counted before anything else | `4007` | `You are sending too many payloads`     |
+| Valid JSON                                                             | `4002`     | `Invalid JSON`                          |
+| An object with an integer `op`                                         | `4002`     | `Invalid payload`                       |
+| A known opcode the client may send (1, 2, 4)                           | `4001`     | `Unknown opcode <op>`                   |
+| `d` fits the opcode                                                    | `4002`     | `Invalid IDENTIFY payload`, `Invalid RESUME payload` or `Invalid HEARTBEAT payload` |
+
+Larger frames are refused by the WebSocket server itself. `s` and `t` in what you send are ignored. The
+fields of `d`: [IDENTIFY](/eventsub-gateway/reference/identify#field-rules),
+[RESUME](/eventsub-gateway/reference/connection-lifecycle#resume-op-2) and
+[HEARTBEAT](/eventsub-gateway/reference/connection-lifecycle#heartbeat-op-4).
+
+## Order and delivery
+
+- **Sequenced events** – every DISPATCH except `READY` and `RESUMED` – carry `s`. It starts at 1, counts per session
+  and has no gaps. Each one reaches your connection exactly once and in order, also when the gateway runs as several
+  instances.
+- **The replay buffer** of a session holds its last 500 sequenced events by default, the ones that passed its
+  `events` filter and `shard`. RESUME replays from it.
+- **`READY` and `RESUMED`** have `s: null`. They are never buffered or filtered.
+- **Other opcodes** (HELLO, HEARTBEAT_ACK, RECONNECT, INVALID_SESSION) have `s: null` and `t: null`.
+
+Each opcode is described where it is used:
+
+- HELLO, HEARTBEAT, HEARTBEAT_ACK, RESUME, RECONNECT, INVALID_SESSION:
+  [connection lifecycle](/eventsub-gateway/reference/connection-lifecycle)
+- IDENTIFY: [IDENTIFY](/eventsub-gateway/reference/identify)
+- DISPATCH: [READY](/eventsub-gateway/reference/ready) and [events](/eventsub-gateway/reference/events)
+
+How a client puts them together: [sessions and resume](/eventsub-gateway/guides/sessions-and-resume).

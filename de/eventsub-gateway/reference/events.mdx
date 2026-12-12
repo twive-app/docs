@@ -1,0 +1,123 @@
+---
+title: "Events"
+description: "DISPATCH-Events und die eigenen Events des Gateways: SUBSCRIPTION_REVOKED, SUBSCRIPTION_FAILED, USER_SUBSCRIBED."
+icon: "satellite-dish"
+---
+
+Jedes Event kommt als DISPATCH (op 3) mit seinem Namen in `t` an – siehe
+[Payloads und Opcodes](/de/eventsub-gateway/reference/payloads-and-opcodes).
+
+## DISPATCH-Events {#dispatch-events}
+
+Jeder EventSub-Subscription-Typ wird zu einem Event-Namen: in Großbuchstaben, Punkte durch Unterstriche ersetzt. `d`
+ist das `event`-Objekt der EventSub-Benachrichtigung, unverändert.
+
+| EventSub-Typ               | Dispatch-Event             |
+|----------------------------|----------------------------|
+| `channel.chat.message`     | `CHANNEL_CHAT_MESSAGE`     |
+| `stream.online`            | `STREAM_ONLINE`            |
+| `user.authorization.grant` | `USER_AUTHORIZATION_GRANT` |
+| …                          | …                          |
+
+Welche Typen das Gateway für deine Nutzer anlegt und welchen Scope jeder braucht:
+[Event-Typen und Scopes](/de/eventsub-gateway/reference/event-types).
+
+## Gateway-Events {#gateway-events}
+
+Zusätzliche Events des Gateways:
+
+| Event                  | Mit Sequenz | Beschreibung                                                                                    |
+|------------------------|-------------|-------------------------------------------------------------------------------------------------|
+| `READY`                | nein        | Antwort auf IDENTIFY                                                                            |
+| `RESUMED`              | nein        | Antwort auf RESUME, nachdem alle verpassten Events nachgeliefert wurden (`d`: sessionId, replayed, accessToken) |
+| `SUBSCRIPTION_REVOKED` | ja          | Twitch hat eine Subscription widerrufen (`d`: id, type, version, status, condition)             |
+| `SUBSCRIPTION_FAILED`  | ja          | Eine Subscription konnte nicht angelegt werden (`d`: type, version, condition, status, message) – siehe unten |
+| `USER_SUBSCRIBED`      | ja          | Die Subscriptions eines Nutzers sind eingerichtet (`d`: userId, reason, events, failed) – siehe unten |
+
+Sequenznummern beginnen bei 1, zählen pro Session und kommen ohne Lücken an. Siehst du je eine Lücke in `s`, schließe
+die Verbindung (z. B. mit `4000`), verbinde dich erneut und mach RESUME mit dem letzten empfangenen `s` (siehe
+[Sessions und Resume](/de/eventsub-gateway/guides/sessions-and-resume)).
+
+`READY` hat eine eigene Seite: [READY](/de/eventsub-gateway/reference/ready).
+
+## SUBSCRIPTION_REVOKED {#subscription_revoked}
+
+Wird an jede Session deiner Anwendung für jede Subscription gesendet, die Twitch widerruft; `status` sagt, warum. Das
+Gateway reagiert selbst darauf – du musst nicht erneut abonnieren:
+
+| `status`                | Was das Gateway tut                                                                                                                                                                                                               |
+|-------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `authorization_revoked` | Fragt Twitch, ob der Nutzer deine Anwendung noch autorisiert – nach einer Passwortänderung tut er das, und das Gateway legt die Subscriptions neu an; nach einem echten Widerruf wird nichts angelegt und `USER_AUTHORIZATION_REVOKE` folgt |
+| `beta_maintenance`      | Wie `authorization_revoked` – die Subscriptions werden neu angelegt                                                                                                                                                               |
+| `user_removed`          | Das Konto existiert nicht mehr – das Gateway vergisst den Nutzer                                                                                                                                                                  |
+| `version_removed`       | Nichts wird neu angelegt – das Gateway loggt einen Fehler, es braucht ein Update für die neue Version                                                                                                                             |
+| `chat_user_banned`      | Nichts – der Bot wurde aus dem Chat gebannt; seine Chat-Subscription kommt mit der nächsten Wiederherstellung zurück                                                                                                               |
+
+Ist die widerrufene Subscription `user.authorization.grant`/`revoke`, abonniert das Gateway sie innerhalb von
+5 Minuten erneut, solange ein Client verbunden ist (sonst beim nächsten IDENTIFY). Eine widerrufene
+[öffentliche Subscription](/de/eventsub-gateway/guides/subscribing-to-other-channels) wird vergessen.
+
+## SUBSCRIPTION_FAILED {#subscription_failed}
+
+Wird an jede Session deiner Anwendung gesendet, wenn das Gateway eine Subscription nicht anlegen kann – z. B. nachdem
+ein Nutzer deine Anwendung autorisiert hat oder wenn sich der Bot oder die `subscriptionTypes` geändert haben. `status`
+ist der HTTP-Status, mit dem Twitch geantwortet hat (`null`, wenn Twitch nicht erreichbar war), `message` ist Twitchs
+eigene Fehlermeldung.
+
+```json
+{
+  "op": 3,
+  "t": "SUBSCRIPTION_FAILED",
+  "s": 7,
+  "d": {
+    "type": "channel.chat.message",
+    "version": "1",
+    "condition": {
+      "broadcaster_user_id": "111",
+      "user_id": "999"
+    },
+    "status": 403,
+    "message": "subscription missing proper authorization"
+  }
+}
+```
+
+Das Gateway versucht es nicht selbst erneut. Ein `403` heißt meist ein fehlender Scope oder ein Bot, der im Kanal
+nicht erlaubt ist, ein `429`, dass eines von Twitchs Subscription-Limits erreicht wurde – `message` sagt, welches. Ist
+die Ursache behoben, legt eine erneute Autorisierung deiner Anwendung durch den Nutzer die fehlenden Subscriptions an.
+Fehler, während das Gateway deine Anwendung bei einem IDENTIFY einrichtet, passieren, bevor deine Session existiert –
+sie werden nur geloggt.
+
+## USER_SUBSCRIBED {#user_subscribed}
+
+`USER_AUTHORIZATION_GRANT` kommt an, sobald Twitch es sendet – bevor das Gateway die Subscriptions des Nutzers angelegt
+hat. `USER_SUBSCRIBED` folgt, sobald das erledigt ist: Ab da kommen die Events des Nutzers an.
+
+```json
+{
+  "op": 3,
+  "t": "USER_SUBSCRIBED",
+  "s": 9,
+  "d": {
+    "userId": "111",
+    "reason": "grant",
+    "events": [
+      "CHANNEL_BITS_USE",
+      "CHANNEL_CHAT_MESSAGE",
+      "CHANNEL_CHEER",
+      "STREAM_OFFLINE",
+      "STREAM_ONLINE"
+    ],
+    "failed": []
+  }
+}
+```
+
+| Feld     | Beschreibung                                                                                                                                          |
+|----------|-------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `reason` | `grant`: Der Nutzer hat deine Anwendung autorisiert; `resync`: Das Gateway hat Subscriptions neu angelegt, die Twitch widerrufen hatte (siehe `SUBSCRIPTION_REVOKED`) |
+| `events` | Jedes Event des Kanals des Nutzers, das das Gateway jetzt abonniert hat – bestehende eingeschlossen, sortiert                                         |
+| `failed` | Events, die nicht angelegt werden konnten; jedes kam vorher als `SUBSCRIPTION_FAILED`                                                                 |
+
+Nutzer, die wiederhergestellt werden, während das Gateway deine Anwendung einrichtet (IDENTIFY, ein neuer Conduit),
+bekommen kein `USER_SUBSCRIBED` – `authorizedUserIds` in READY listet sie.

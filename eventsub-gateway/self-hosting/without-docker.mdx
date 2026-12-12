@@ -1,0 +1,151 @@
+---
+title: "Without Docker"
+description: "Run the standalone executable for Linux as a systemd service."
+icon: "linux"
+---
+
+import SelfHostedOnly from "/snippets/eventsub-gateway/self-hosted-only.mdx";
+
+<SelfHostedOnly />
+
+Every [release](https://github.com/twive-app/eventsub-gateway/releases) has standalone executables for Linux (glibc):
+`eventsub-gateway-linux-x64` and `eventsub-gateway-linux-arm64`, plus `checksum.txt`. They need no Bun
+installation.
+
+<Steps>
+  <Step title="Download and verify the executable">
+    ```bash
+    VERSION=v1.2.3   # the release you want
+    REPO=https://github.com/twive-app/eventsub-gateway
+    DL=$REPO/releases/download/$VERSION
+    curl -fsSLO "$DL/eventsub-gateway-linux-x64"
+    curl -fsSLO "$DL/checksum.txt"
+    sha256sum --check --ignore-missing checksum.txt
+    sudo install -m 755 eventsub-gateway-linux-x64 \
+      /usr/local/bin/eventsub-gateway
+    eventsub-gateway --version
+    ```
+
+    <Note>
+      The checksum only shows that the download is complete. That the binary was built by our release workflow from
+      the tagged source is shown by its signed build provenance – with the [GitHub CLI](https://cli.github.com):
+      `gh attestation verify eventsub-gateway-linux-x64 --owner twive-app`. The same works for images:
+      `gh attestation verify oci://ghcr.io/twive-app/eventsub-gateway:v1.2.3 --owner twive-app`; every image also
+      carries an SBOM (`docker buildx imagetools inspect ghcr.io/twive-app/eventsub-gateway:v1.2.3 --format '{{json .SBOM}}'`).
+    </Note>
+  </Step>
+
+  <Step title="Redis">
+    E.g. the distribution's `redis-server` (≥ 7.2) with `appendonly yes` in its configuration – see
+    [Redis](/eventsub-gateway/configuration/redis).
+  </Step>
+
+  <Step title="System user and configuration">
+    Then a system user and the configuration (same variables as
+    [`.env.example`](https://github.com/twive-app/eventsub-gateway/blob/main/.env.example), see
+    [variables](/eventsub-gateway/configuration/variables)):
+
+    ```bash
+    sudo useradd --system --no-create-home \
+      --shell /usr/sbin/nologin twive
+    # .env: .env.example, REQUIRED block filled in
+    sudo install -m 600 .env /etc/eventsub-gateway.env
+    ```
+
+    The `REQUIRED` block needs a [webhook secret](/eventsub-gateway/self-hosting/docker-compose#webhook-secret).
+  </Step>
+
+  <Step title="systemd unit">
+    `/etc/systemd/system/eventsub-gateway.service`:
+
+    ```ini
+    [Unit]
+    Description=EventSub Gateway
+    After=network-online.target redis-server.service
+    Wants=network-online.target
+
+    [Service]
+    User=twive
+    Group=twive
+    EnvironmentFile=/etc/eventsub-gateway.env
+    ExecStart=/usr/local/bin/eventsub-gateway
+    Restart=on-failure
+    RestartSec=5
+    KillSignal=SIGTERM
+    TimeoutStopSec=15
+    NoNewPrivileges=true
+
+    [Install]
+    WantedBy=multi-user.target
+    ```
+  </Step>
+
+  <Step title="Start it">
+    ```bash
+    sudo systemctl daemon-reload
+    sudo systemctl enable --now eventsub-gateway
+    journalctl -u eventsub-gateway -f
+    ```
+
+    Then put it behind your [reverse proxy](/eventsub-gateway/self-hosting/reverse-proxy) and
+    [check that everything works](/eventsub-gateway/self-hosting/docker-compose#check-that-everything-works).
+  </Step>
+</Steps>
+
+## Commands
+
+The executable knows three ways to be called:
+
+| Command                        | Does                                                                                                     |
+|--------------------------------|----------------------------------------------------------------------------------------------------------|
+| `eventsub-gateway`             | Starts the gateway                                                                                       |
+| `eventsub-gateway --version`   | Prints the version and exits                                                                             |
+| `eventsub-gateway healthcheck` | Asks `GET /health` of the running gateway – exit code `0` if it answers `200` within 3 seconds, else `1` |
+
+Anything else exits with `1` and `Usage: gateway [healthcheck | --version]`.
+
+`healthcheck` reads only `SERVER_HOST` and `SERVER_PORT` from the environment (default `0.0.0.0:3000`; a wildcard
+address becomes `127.0.0.1`) and loads nothing else of the gateway. On failure it prints why – `GET /health answered 503` or
+`Health check failed: <reason>`. For an instance on another port, pass it:
+
+```bash
+SERVER_PORT=3002 eventsub-gateway healthcheck \
+  && echo healthy
+```
+
+The [configuration](/eventsub-gateway/configuration/variables) is read on start: after changing
+`/etc/eventsub-gateway.env`, run `sudo systemctl restart eventsub-gateway`. What a stop does:
+[starting and stopping](/eventsub-gateway/self-hosting/requirements#starting-and-stopping) – the unit's
+`TimeoutStopSec=15` leaves it enough time.
+
+## Several instances without Docker
+
+On one host, every instance needs its own ports. A template unit runs them side by side: the shared configuration
+stays in `/etc/eventsub-gateway.env`, each instance adds its ports in a file of its own (values there win).
+`/etc/systemd/system/eventsub-gateway@.service` – the unit above with these lines changed:
+
+```ini
+[Unit]
+Description=EventSub Gateway (instance %i)
+
+[Service]
+EnvironmentFile=/etc/eventsub-gateway.env
+EnvironmentFile=/etc/eventsub-gateway-%i.env
+```
+
+```bash
+printf 'SERVER_PORT=3000\nGATEWAY_PORT=3001\n' \
+  | sudo tee /etc/eventsub-gateway-1.env
+printf 'SERVER_PORT=3002\nGATEWAY_PORT=3003\n' \
+  | sudo tee /etc/eventsub-gateway-2.env
+sudo systemctl daemon-reload
+sudo systemctl enable --now \
+  eventsub-gateway@1 eventsub-gateway@2
+journalctl -u 'eventsub-gateway@*' -f
+```
+
+Put all ports behind your reverse proxy with several upstreams – the Caddy and Nginx examples in
+[several instances in the panel](/eventsub-gateway/self-hosting/pelican#several-instances-in-the-panel) work the same
+way. On several hosts, each one runs the plain unit above; they share the Redis, which then has to be reachable from
+all of them (with a password, and TLS outside a private network). How the instances work together:
+[several instances](/eventsub-gateway/self-hosting/several-instances).

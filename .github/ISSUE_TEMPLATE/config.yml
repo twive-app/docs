@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: A bug in the EventSub Gateway itself
+    url: https://github.com/twive-app/eventsub-gateway/issues/new/choose
+    about: The docs describe what the gateway does – if the gateway does something wrong, report it in its repository.
+  - name: Wrong or missing Twitch types
+    url: https://github.com/twive-app/twitch-dev-types/issues
+    about: All Twitch related types come from the twitch-dev-types package – please report problems with them there.
+  - name: Security vulnerability in the gateway
+    url: https://github.com/twive-app/eventsub-gateway/security/advisories/new
+    about: Please report it privately, never as an issue.

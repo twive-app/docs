@@ -1,0 +1,171 @@
+---
+title: "IDENTIFY und Filter"
+description: "Eine Session starten, deinen Bot festlegen und wählen, was deine Anwendung und jede Verbindung empfängt."
+icon: "filter"
+---
+
+Jede Session beginnt mit IDENTIFY: Client-ID und Secret deiner Twitch-Anwendung und optional dein Bot und zwei Filter.
+Jedes Feld steht in der Referenz: [IDENTIFY](/de/eventsub-gateway/reference/identify).
+
+## Ein minimales IDENTIFY {#a-minimal-identify}
+
+Nur die Zugangsdaten sind Pflicht. Sende IDENTIFY nach HELLO, standardmäßig innerhalb von 30 Sekunden nach dem
+Verbinden:
+
+```json
+{
+  "op": 1,
+  "d": {
+    "clientId": "deine Twitch-Client-ID",
+    "clientSecret": "dein Twitch-Client-Secret"
+  }
+}
+```
+
+Ohne Filter abonniert das Gateway jedes Event, das die Scopes deiner Nutzer erlauben, und diese Verbindung empfängt
+alle. Die Antwort ist [READY](/de/eventsub-gateway/reference/ready).
+
+## Scopes entscheiden, was du bekommst {#scopes-decide-what-you-can-get}
+
+Das Gateway kann nur abonnieren, was deine Nutzer erlaubt haben. Jeder Nutzer, der deine Anwendung autorisiert, bekommt
+`stream.online` und `stream.offline`; alles andere hängt von den Scopes ab, die du beim Autorisieren anforderst – zum
+Beispiel:
+
+| Du willst                                   | Fordere den Scope an                                   |
+|---------------------------------------------|--------------------------------------------------------|
+| Follows                                     | `moderator:read:followers`                             |
+| Subs, Resubs und Gifts                      | `channel:read:subscriptions`                           |
+| Cheers und Bits                             | `bits:read`                                            |
+| Einlösungen von Kanalpunkten                | `channel:read:redemptions` oder `channel:manage:redemptions` |
+| Umfragen / Vorhersagen                      | `channel:read:polls` / `channel:read:predictions` (oder ihre `manage`-Scopes) |
+| Chat-Nachrichten, gelesen von deinem Bot    | `channel:bot` – und `botUserId` in IDENTIFY            |
+| Chat-Nachrichten, gelesen vom Konto des Nutzers | `user:read:chat` und `user:bot`                    |
+
+Die vollständige Liste mit Version und Condition jedes Typs:
+[Event-Typen und Scopes](/de/eventsub-gateway/reference/event-types).
+
+<Note>
+  Scopes stehen fest, sobald ein Nutzer deine Anwendung autorisiert. Brauchst du später mehr, muss der Nutzer sie mit
+  den neuen Scopes erneut autorisieren – das Gateway legt dann die fehlenden Subscriptions an.
+</Note>
+
+## Dein Bot {#your-bot}
+
+Chat-Events über den Scope `channel:bot` brauchen die User-ID deines Bot-Kontos als `botUserId`:
+
+```json
+{
+  "op": 1,
+  "d": {
+    "clientId": "…",
+    "clientSecret": "…",
+    "botUserId": "123456789"
+  }
+}
+```
+
+Der Bot gehört zu deiner Anwendung, nicht zur Session: Jede Session der Anwendung nutzt die zuletzt gesendete
+`botUserId`. Die ID bekommst du mit `GET https://api.twitch.tv/helix/users?login=<bot>`, oder du kennst sie schon als
+`sender_id` aus `POST /helix/chat/messages`. Ändert sie sich, ziehen die Chat-Subscriptions aller Nutzer im Hintergrund
+zum neuen Bot um.
+
+Starte jeden Client einer Anwendung mit derselben `botUserId`, oder sende sie von einem Client und lass sie bei den
+anderen weg. Zwei Clients mit verschiedenen Bots würden die Chat-Subscriptions bei jedem IDENTIFY hin- und herschieben
+– das Gateway schreibt eine Warnung ("Bot user keeps changing") ins Log, wenn sich der Bot innerhalb von 5 Minuten
+mehr als einmal ändert.
+
+Um den Bot zu entfernen, sende `"botUserId": null`. Das Gateway löscht die Chat-Subscriptions über `channel:bot` im
+Hintergrund.
+
+## Was deine Anwendung abonniert {#what-your-application-subscribes-to}
+
+`subscriptionTypes` listet die Typen, die das Gateway für deine autorisierten Nutzer abonniert – Dispatch-Namen oder
+EventSub-Typen:
+
+```json
+{
+  "op": 1,
+  "d": {
+    "clientId": "…",
+    "clientSecret": "…",
+    "subscriptionTypes": [
+      "channel.chat.message",
+      "stream.online",
+      "stream.offline"
+    ]
+  }
+}
+```
+
+Auch `subscriptionTypes` gehört zu deiner Anwendung. Ändert sich die Liste, löscht das Gateway im Hintergrund die
+Subscriptions deiner autorisierten Nutzer, die nicht mehr passen, und legt die neuen an. Die Subscriptions für
+`user.authorization.grant`/`revoke` und die Subscriptions, die du über
+[HTTP](/de/eventsub-gateway/guides/subscribing-to-other-channels) angelegt hast, bleiben unberührt.
+
+## `subscriptionTypes` oder `events`? {#subscriptiontypes-or-events}
+
+Beide schränken ein, was du bekommst, aber an verschiedenen Stellen: `subscriptionTypes` entscheidet, was deine
+Anwendung überhaupt von Twitch empfängt, `events`, was davon eine Verbindung erreicht.
+
+<img src="/images/diagrams/de/filters.svg" alt="Filter: Die Scopes entscheiden, was das Gateway abonnieren kann, subscriptionTypes, was es bei Twitch für die ganze Anwendung abonniert, events, was eine Session erreicht – z. B. bekommt ein Chat-Bot Chat-Nachrichten, ein Alert-Dienst Follows und Subs" />
+
+|                     | `subscriptionTypes`                                                                  | `events`                                                                                                                                                                            |
+|---------------------|--------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| Gehört zu           | deiner Anwendung – jede Session nutzt die zuletzt gesendete Liste                    | genau dieser Session – bleibt über RESUME erhalten                                                                                                                                  |
+| Wirkt               | bei Twitch: ein nicht gelisteter Typ wird nie abonniert                              | im Gateway: ankommende Events werden nicht an diese Session gesendet                                                                                                                |
+| Subscription-Limit  | nur die gelisteten Typen zählen                                                      | keine Wirkung – die Subscriptions bestehen trotzdem                                                                                                                                 |
+| Gilt für            | EventSub-Typen deiner autorisierten Nutzer                                           | jedes Dispatch-Event: EventSub-Typen, auch deiner [HTTP-Subscriptions](/de/eventsub-gateway/guides/subscribing-to-other-channels), und `SUBSCRIPTION_REVOKED`, `SUBSCRIPTION_FAILED`, `USER_SUBSCRIBED` |
+| Replay-Buffer       | –                                                                                    | enthält nur die Events, die den Filter passieren, deshalb liefert RESUME nur diese nach                                                                                             |
+| Ändern              | das Gateway löscht und legt die Subscriptions deiner Nutzer im Hintergrund an        | wirkt mit dem nächsten IDENTIFY                                                                                                                                                     |
+
+Was du brauchst:
+
+- **Ein Client:** Nimm `subscriptionTypes` und lass `events` weg. Was nicht abonniert ist, kommt nicht an, und es
+  kostet nichts.
+- **Mehrere Clients einer Anwendung, die sich die Arbeit teilen** – z. B. ein Chat-Bot und ein eigener Dienst für
+  Alerts: `subscriptionTypes` ist alles, was die Anwendung braucht, und jeder Client wählt seinen Teil mit `events`.
+  Sende von jedem Client dieselben `subscriptionTypes`, oder sende sie von einem und lass sie bei den anderen weg –
+  zwei Clients mit verschiedenen Listen würden die Subscriptions bei jedem IDENTIFY löschen und neu anlegen. Das `d`
+  des IDENTIFY von Chat-Bot und Alert-Dienst – dieselben `subscriptionTypes`, andere `events`:
+
+  <CodeGroup>
+  ```json Chat-Bot
+  {
+    "clientId": "…",
+    "clientSecret": "…",
+    "subscriptionTypes": [
+      "channel.chat.message",
+      "channel.follow",
+      "channel.subscribe"
+    ],
+    "events": ["CHANNEL_CHAT_MESSAGE"]
+  }
+  ```
+
+  ```json Alert-Dienst
+  {
+    "clientId": "…",
+    "clientSecret": "…",
+    "subscriptionTypes": [
+      "channel.chat.message",
+      "channel.follow",
+      "channel.subscribe"
+    ],
+    "events": ["CHANNEL_FOLLOW", "CHANNEL_SUBSCRIBE"]
+  }
+  ```
+  </CodeGroup>
+
+- **Eine Anwendung mit sehr vielen Kanälen in mehreren Prozessen desselben Clients:** nicht `events` – jeder Prozess
+  bekäme jeden Kanal. Gib stattdessen jedem Prozess einen [Shard](/de/eventsub-gateway/guides/sharding).
+- **Gateway-Events oder HTTP-Subscriptions:** `SUBSCRIPTION_REVOKED`, `SUBSCRIPTION_FAILED`, `USER_SUBSCRIBED` und die
+  Events der Subscriptions, die du über [HTTP](/de/eventsub-gateway/guides/subscribing-to-other-channels) angelegt
+  hast, lassen sich nur mit `events` filtern – liste sie dort, sonst fallen sie weg, sobald du einen Filter sendest.
+
+## Wenn IDENTIFY fehlschlägt {#when-identify-fails}
+
+Falsche Zugangsdaten oder ein unbekannter Bot schließen die Verbindung mit `4004`, ein unbekannter Name in einem Filter
+mit `4010`, ein ungültiger Shard mit `4013` – korrigiere das Feld, statt dich neu zu verbinden. Ist Twitch nicht
+erreichbar, bekommst du INVALID_SESSION "Twitch is unavailable, try again later": Sende nach ein paar Sekunden erneut
+IDENTIFY. Details: [IDENTIFY – Antwort](/de/eventsub-gateway/reference/identify#answer) und
+[Close Codes](/de/eventsub-gateway/reference/close-codes).

@@ -1,0 +1,319 @@
+{
+    "$schema": "https://mintlify.com/docs.json",
+    "theme": "palm",
+    "name": "twive.app",
+    "description": "Documentation of the open-source twive tools for developers building on Twitch.",
+    "colors": {
+        "primary": "#3B28CC",
+        "light": "#A49CFF",
+        "dark": "#3B28CC"
+    },
+    "background": {
+        "color": {
+            "dark": "#111114"
+        },
+        "decoration": "gradient"
+    },
+    "logo": "/logo/dark.svg",
+    "favicon": "/favicon.svg",
+    "fonts": {
+        "heading": {
+            "family": "Neulis Neue",
+            "source": "/fonts/Neulis_Neue_Bold.woff2",
+            "format": "woff2",
+            "weight": 700
+        },
+        "body": {
+            "family": "Neulis Neue",
+            "source": "/fonts/Neulis_Neue_Regular.woff2",
+            "format": "woff2",
+            "weight": 400
+        }
+    },
+    "appearance": {
+        "default": "dark",
+        "strict": true
+    },
+    "styling": {
+        "codeblocks": {
+            "theme": "css-variables"
+        },
+        "eyebrows": "breadcrumbs"
+    },
+    "contextual": {
+        "options": [
+            "copy",
+            "view"
+        ]
+    },
+    "interaction": {
+        "drilldown": false
+    },
+    "seo": {
+        "metatags": {
+            "canonical": "https://docs.twive.app"
+        }
+    },
+    "footer": {
+        "socials": {
+            "github": "https://github.com/twive-app"
+        }
+    },
+    "api": {
+        "playground": {
+            "display": "simple"
+        },
+        "examples": {
+            "languages": [
+                "curl",
+                "javascript",
+                "python"
+            ]
+        }
+    },
+    "navigation": {
+        "global": {
+            "anchors": [
+                {
+                    "anchor": "GitHub",
+                    "icon": "github",
+                    "href": "https://github.com/twive-app"
+                }
+            ]
+        },
+        "languages": [
+            {
+                "language": "en",
+                "tabs": [
+                    {
+                        "tab": "Welcome",
+                        "icon": "house",
+                        "groups": [
+                            {
+                                "group": "Welcome",
+                                "icon": "house",
+                                "pages": [
+                                    "index"
+                                ]
+                            }
+                        ]
+                    },
+                    {
+                        "tab": "EventSub Gateway",
+                        "icon": "tower-cell",
+                        "groups": [
+                            {
+                                "group": "Get started",
+                                "icon": "rocket",
+                                "pages": [
+                                    "eventsub-gateway/overview",
+                                    "eventsub-gateway/cloud-or-self-hosted",
+                                    "eventsub-gateway/quickstart",
+                                    "eventsub-gateway/getting-help"
+                                ]
+                            },
+                            {
+                                "group": "Guides",
+                                "icon": "book-open",
+                                "pages": [
+                                    "eventsub-gateway/guides/identify-and-filters",
+                                    "eventsub-gateway/guides/sharding",
+                                    "eventsub-gateway/guides/sessions-and-resume",
+                                    "eventsub-gateway/guides/subscribing-to-other-channels",
+                                    "eventsub-gateway/guides/example-client"
+                                ]
+                            },
+                            {
+                                "group": "Self-hosting",
+                                "icon": "server",
+                                "pages": [
+                                    "eventsub-gateway/self-hosting/requirements",
+                                    "eventsub-gateway/self-hosting/docker-compose",
+                                    "eventsub-gateway/self-hosting/reverse-proxy",
+                                    "eventsub-gateway/self-hosting/without-docker",
+                                    "eventsub-gateway/self-hosting/pelican",
+                                    "eventsub-gateway/self-hosting/several-instances"
+                                ]
+                            },
+                            {
+                                "group": "Configuration",
+                                "icon": "gear",
+                                "pages": [
+                                    "eventsub-gateway/configuration/variables",
+                                    "eventsub-gateway/configuration/limits",
+                                    "eventsub-gateway/configuration/redis"
+                                ]
+                            },
+                            {
+                                "group": "Operations",
+                                "icon": "chart-line",
+                                "pages": [
+                                    "eventsub-gateway/operations/monitoring",
+                                    "eventsub-gateway/operations/updating",
+                                    "eventsub-gateway/operations/backups",
+                                    "eventsub-gateway/operations/troubleshooting"
+                                ]
+                            },
+                            {
+                                "group": "Reference",
+                                "icon": "code",
+                                "pages": [
+                                    "eventsub-gateway/reference/payloads-and-opcodes",
+                                    "eventsub-gateway/reference/connection-lifecycle",
+                                    "eventsub-gateway/reference/identify",
+                                    "eventsub-gateway/reference/ready",
+                                    "eventsub-gateway/reference/events",
+                                    "eventsub-gateway/reference/event-types",
+                                    "eventsub-gateway/reference/close-codes"
+                                ]
+                            },
+                            {
+                                "group": "HTTP API",
+                                "icon": "plug",
+                                "openapi": {
+                                    "source": "eventsub-gateway/reference/openapi.yaml",
+                                    "directory": "eventsub-gateway/reference/http-api"
+                                },
+                                "pages": [
+                                    "GET /twitch/subscriptions",
+                                    "POST /twitch/subscriptions",
+                                    "DELETE /twitch/subscriptions",
+                                    "GET /health"
+                                ]
+                            }
+                        ]
+                    }
+                ]
+            },
+            {
+                "language": "de",
+                "tabs": [
+                    {
+                        "tab": "Willkommen",
+                        "icon": "house",
+                        "groups": [
+                            {
+                                "group": "Willkommen",
+                                "icon": "house",
+                                "pages": [
+                                    "de/index"
+                                ]
+                            }
+                        ]
+                    },
+                    {
+                        "tab": "EventSub Gateway",
+                        "icon": "tower-cell",
+                        "groups": [
+                            {
+                                "group": "Erste Schritte",
+                                "icon": "rocket",
+                                "pages": [
+                                    "de/eventsub-gateway/overview",
+                                    "de/eventsub-gateway/cloud-or-self-hosted",
+                                    "de/eventsub-gateway/quickstart",
+                                    "de/eventsub-gateway/getting-help"
+                                ]
+                            },
+                            {
+                                "group": "Anleitungen",
+                                "icon": "book-open",
+                                "pages": [
+                                    "de/eventsub-gateway/guides/identify-and-filters",
+                                    "de/eventsub-gateway/guides/sharding",
+                                    "de/eventsub-gateway/guides/sessions-and-resume",
+                                    "de/eventsub-gateway/guides/subscribing-to-other-channels",
+                                    "de/eventsub-gateway/guides/example-client"
+                                ]
+                            },
+                            {
+                                "group": "Selbst hosten",
+                                "icon": "server",
+                                "pages": [
+                                    "de/eventsub-gateway/self-hosting/requirements",
+                                    "de/eventsub-gateway/self-hosting/docker-compose",
+                                    "de/eventsub-gateway/self-hosting/reverse-proxy",
+                                    "de/eventsub-gateway/self-hosting/without-docker",
+                                    "de/eventsub-gateway/self-hosting/pelican",
+                                    "de/eventsub-gateway/self-hosting/several-instances"
+                                ]
+                            },
+                            {
+                                "group": "Konfiguration",
+                                "icon": "gear",
+                                "pages": [
+                                    "de/eventsub-gateway/configuration/variables",
+                                    "de/eventsub-gateway/configuration/limits",
+                                    "de/eventsub-gateway/configuration/redis"
+                                ]
+                            },
+                            {
+                                "group": "Betrieb",
+                                "icon": "chart-line",
+                                "pages": [
+                                    "de/eventsub-gateway/operations/monitoring",
+                                    "de/eventsub-gateway/operations/updating",
+                                    "de/eventsub-gateway/operations/backups",
+                                    "de/eventsub-gateway/operations/troubleshooting"
+                                ]
+                            },
+                            {
+                                "group": "Referenz",
+                                "icon": "code",
+                                "pages": [
+                                    "de/eventsub-gateway/reference/payloads-and-opcodes",
+                                    "de/eventsub-gateway/reference/connection-lifecycle",
+                                    "de/eventsub-gateway/reference/identify",
+                                    "de/eventsub-gateway/reference/ready",
+                                    "de/eventsub-gateway/reference/events",
+                                    "de/eventsub-gateway/reference/event-types",
+                                    "de/eventsub-gateway/reference/close-codes"
+                                ]
+                            },
+                            {
+                                "group": "HTTP-API",
+                                "icon": "plug",
+                                "openapi": {
+                                    "source": "de/eventsub-gateway/reference/openapi.yaml",
+                                    "directory": "de/eventsub-gateway/reference/http-api"
+                                },
+                                "pages": [
+                                    "GET /twitch/subscriptions",
+                                    "POST /twitch/subscriptions",
+                                    "DELETE /twitch/subscriptions",
+                                    "GET /health"
+                                ]
+                            }
+                        ]
+                    }
+                ]
+            }
+        ]
+    },
+    "redirects": [
+        {
+            "source": "/de/eventsub-gateway/reference/http-api/list-subscriptions",
+            "destination": "/de/eventsub-gateway/reference/http-api/subscriptions-auflisten"
+        },
+        {
+            "source": "/eventsub-gateway/reference/http-api/subscriptions-auflisten",
+            "destination": "/eventsub-gateway/reference/http-api/list-subscriptions"
+        },
+        {
+            "source": "/de/eventsub-gateway/reference/http-api/subscribe-to-a-channel",
+            "destination": "/de/eventsub-gateway/reference/http-api/einen-kanal-abonnieren"
+        },
+        {
+            "source": "/eventsub-gateway/reference/http-api/einen-kanal-abonnieren",
+            "destination": "/eventsub-gateway/reference/http-api/subscribe-to-a-channel"
+        },
+        {
+            "source": "/de/eventsub-gateway/reference/http-api/unsubscribe-from-a-channel",
+            "destination": "/de/eventsub-gateway/reference/http-api/einen-kanal-abbestellen"
+        },
+        {
+            "source": "/eventsub-gateway/reference/http-api/einen-kanal-abbestellen",
+            "destination": "/eventsub-gateway/reference/http-api/unsubscribe-from-a-channel"
+        }
+    ]
+}

@@ -1,0 +1,75 @@
+name: Wrong or missing content
+description: Something on docs.twive.app is wrong, outdated, broken or hard to understand.
+labels: [bug]
+
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping to keep the docs right! This form is for the documentation site itself. **The tool does something wrong?** Report it in the tool's repository, e.g. the [EventSub Gateway](https://github.com/twive-app/eventsub-gateway/issues/new/choose). **Found a security vulnerability?** Please don't open an issue – see the [Security Policy](https://github.com/twive-app/docs/blob/main/.github/SECURITY.md).
+
+  - type: input
+    id: page
+    attributes:
+      label: Page
+      description: The URL of the page – with the section anchor if it's about one section.
+      placeholder: https://docs.twive.app/eventsub-gateway/reference/close-codes#4004
+    validations:
+      required: true
+
+  - type: dropdown
+    id: category
+    attributes:
+      label: Category
+      description: What is wrong? Select all that apply.
+      multiple: true
+      options:
+        - Wrong fact (the tool behaves differently)
+        - Outdated (the tool changed since)
+        - Missing information
+        - Hard to understand
+        - Broken link or anchor
+        - Code example doesn't work
+        - Layout / rendering (a table, code block, diagram or the navigation)
+        - Typo or grammar
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: current
+    attributes:
+      label: What the page says
+      description: Quote the sentence, table row or code that is wrong – or describe what is missing.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What is right
+      description: What should it say instead? A link to the source helps most – a file or line in the tool's repository, a release note, Twitch's docs.
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Tool Version
+      description: If it's about the behavior of a tool – the version you run (`gateway --version` or the start log; `latest` is not a version).
+      placeholder: 1.2.3
+
+  - type: textarea
+    id: screenshot
+    attributes:
+      label: Screenshot
+      description: For layout problems – a screenshot, and your browser and screen width.
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Is there an existing issue for this?
+      description: Please [search here](https://github.com/twive-app/docs/issues) to see if someone already reported it.
+      options:
+        - label: I have searched the existing issues before opening this one.
+          required: true

@@ -1,0 +1,113 @@
+---
+title: "Backups"
+description: "Die Redis-Daten des Gateways sichern und wiederherstellen."
+icon: "floppy-disk"
+---
+
+import SelfHostedOnly from "/snippets/de/eventsub-gateway/self-hosted-only.mdx";
+
+<SelfHostedOnly />
+
+Redis ist der einzige Ort, an dem das Gateway seinen Zustand hält. Ihn zu verlieren ist nicht fatal – beim nächsten
+IDENTIFY bekommt jede App einen neuen Conduit, und das Gateway übernimmt die Nutzer und öffentlichen Subscriptions vom
+alten (siehe [Redis](/de/eventsub-gateway/configuration/redis)) – aber jede Session ist weg: Clients müssen erneut
+IDENTIFY senden, und die Events in den Replay-Buffern gehen verloren. Ein Backup verhindert das.
+
+## Was ein Snapshot enthält {#what-a-snapshot-holds}
+
+Alles, was das Gateway hält – siehe die [Keys](/de/eventsub-gateway/configuration/redis#keys): die Anwendungen mit
+ihren Conduits, autorisierten Nutzern und öffentlichen Subscriptions, die App Access Tokens und die Sessions mit ihren
+Replay-Buffern. Keys behalten ihren Ablauf: Was bis zur Wiederherstellung abgelaufen ist (Sessions nach
+`GATEWAY_RESUME_TIMEOUT`, Tokens, fehlgeschlagene Authentifizierungen), ist auch nach der Wiederherstellung weg.
+
+Was sich nach dem Snapshot geändert hat, fehlt darin – z. B. Nutzer, die eine App seitdem autorisiert haben, oder
+seitdem angeforderte öffentliche Subscriptions. Mach regelmäßig Snapshots und einen direkt vor einem
+[Update](/de/eventsub-gateway/operations/updating#before-and-after).
+
+## Einen Snapshot machen {#taking-a-snapshot}
+
+Mit `compose.yml` liegen die Daten im Volume `redis-data` (`/data` im Container `redis`). Ein konsistenter Snapshot,
+während alles weiterläuft:
+
+```bash
+# schreibt /data/dump.rdb im Hintergrund
+docker compose exec redis redis-cli BGSAVE
+# ändert sich, sobald der Snapshot geschrieben ist
+docker compose exec redis redis-cli LASTSAVE
+docker compose cp redis:/data/dump.rdb \
+  "./redis-$(date +%F).rdb"
+```
+
+### Jede Nacht {#every-night}
+
+Ein Skript für den Host, das die letzten 7 Snapshots behält:
+
+```bash
+#!/bin/sh
+# /usr/local/bin/backup-eventsub-gateway
+set -e
+mkdir -p backups
+rcli() { docker compose exec -T redis redis-cli "$@"; }
+before=$(rcli LASTSAVE)
+rcli BGSAVE
+while [ "$(rcli LASTSAVE)" = "$before" ]; do sleep 1; done
+docker compose cp redis:/data/dump.rdb \
+  "backups/redis-$(date +%F).rdb"
+ls -1t backups/redis-*.rdb | tail -n +8 | xargs -r rm --
+```
+
+Starte es täglich aus dem Ordner mit `compose.yml`, z. B. mit der Crontab-Zeile
+`0 3 * * * cd /opt/eventsub-gateway && /usr/local/bin/backup-eventsub-gateway`. Kopiere die Snapshots auch vom Host
+weg – ein Backup auf derselben Platte überlebt die Platte nicht.
+
+## Wiederherstellen {#restoring}
+
+<Warning>
+  Mit eingeschaltetem AOF lädt Redis beim Start sein AOF, nicht `dump.rdb` – lade den Snapshot also mit
+  ausgeschaltetem AOF und lass Redis daraus ein neues AOF schreiben.
+</Warning>
+
+Stoppe zuerst **jede** Gateway-Instanz – mit `compose.yml` stoppt `docker compose stop eventsub-gateway` alle; ohne
+Docker oder im Panel stoppst du jede einzeln. Eine Instanz, die weiterläuft, würde in die Daten schreiben, während sie
+wiederhergestellt werden.
+
+```bash
+docker compose stop eventsub-gateway redis
+docker compose run --rm --no-deps \
+  -v "$PWD/redis-2026-11-22.rdb:/restore.rdb:ro" redis \
+  sh -c 'rm -rf /data/appendonlydir &&
+    cp /restore.rdb /data/dump.rdb'
+docker compose run -d --rm --no-deps \
+  --name redis-restore redis redis-server --appendonly no
+# schreibt das AOF aus den geladenen Daten
+docker exec redis-restore \
+  redis-cli CONFIG SET appendonly yes
+# warten, bis das 0 zeigt
+docker exec redis-restore redis-cli INFO persistence \
+  | grep aof_rewrite_in_progress
+docker stop redis-restore
+docker compose up -d
+```
+
+Nach der Wiederherstellung verbinden sich die Clients neu und senden IDENTIFY (oder RESUME, wenn ihre Session noch im
+Snapshot war und nicht abgelaufen ist). Das Gateway prüft den Conduit jeder App innerhalb von 5 Minuten und richtet
+einen neuen ein, wenn Twitch ihn nicht mehr kennt.
+
+## Ohne Docker {#without-docker}
+
+Dasselbe funktioniert mit dem Redis der Distribution:
+
+<Steps>
+  <Step title="Snapshot">
+    `redis-cli BGSAVE`, warten, bis sich `redis-cli LASTSAVE` ändert, dann `dump.rdb` aus dem Verzeichnis kopieren, das
+    `redis-cli CONFIG GET dir` zeigt (oft `/var/lib/redis`).
+  </Step>
+  <Step title="Wiederherstellen">
+    Stoppe jede Gateway-Instanz und Redis, entferne das AOF-Verzeichnis (`appendonlydir` im selben Verzeichnis), leg
+    den Snapshot dort als `dump.rdb` ab (Eigentümer der Nutzer `redis`), starte Redis mit `appendonly no`, führe
+    `redis-cli CONFIG SET appendonly yes` aus, warte auf `aof_rewrite_in_progress:0` in `redis-cli INFO persistence`,
+    setze `appendonly yes` wieder in der Redis-Konfiguration und starte Redis neu – dann das Gateway.
+  </Step>
+</Steps>
+
+Bei einem gehosteten Redis nutze stattdessen dessen eigene Backups.

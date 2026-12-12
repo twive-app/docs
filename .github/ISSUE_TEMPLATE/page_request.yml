@@ -1,0 +1,59 @@
+name: Page request
+description: Suggest a new page, a new section or a better explanation.
+labels: [enhancement]
+
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the idea! Describe the problem first – what you were looking for and couldn't find or understand – and then what would help. **Want to write it yourself?** Great – say so below and read the [Contributing Guide](https://github.com/twive-app/docs/blob/main/.github/CONTRIBUTING.md) first.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What were you trying to do, and what did the docs not answer?
+      placeholder: I wanted to … but couldn't find how …
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed Page or Section
+      description: What should the docs explain, and where would you look for it?
+    validations:
+      required: true
+
+  - type: dropdown
+    id: tool
+    attributes:
+      label: Tool
+      description: Which part of the docs is it about?
+      options:
+        - EventSub Gateway
+        - Welcome / every tool
+        - A new tool
+    validations:
+      required: true
+
+  - type: dropdown
+    id: contribution
+    attributes:
+      label: Contribution
+      description: Would you like to write it yourself?
+      options:
+        - No, just suggesting it
+        - Yes, I'd like to open a pull request
+        - Yes, with some help
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Is there an existing issue for this?
+      description: Please [search here](https://github.com/twive-app/docs/issues) to see if someone already suggested it.
+      options:
+        - label: I have searched the existing issues before opening this one.
+          required: true

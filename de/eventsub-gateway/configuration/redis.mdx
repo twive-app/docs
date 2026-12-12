@@ -1,0 +1,127 @@
+---
+title: "Redis"
+description: "Anforderungen an Redis, ACLs und die Keys, die das Gateway schreibt."
+icon: "database"
+---
+
+import SelfHostedOnly from "/snippets/de/eventsub-gateway/self-hosted-only.mdx";
+
+<SelfHostedOnly />
+
+Das Gateway nutzt Redis als einzigen Datenspeicher – Anwendungen mit ihren Tokens, Nutzern, öffentlichen Subscriptions
+und ihrer Subscription-Nutzung und ihrem Request-Bucket bei Twitch, Sessions und Verbindungen, die laufenden Instanzen
+und ihre Locks. Die Verbindung konfigurierst du mit den
+[Redis-Variablen](/de/eventsub-gateway/configuration/variables#redis-connection).
+
+## Anforderungen {#requirements}
+
+- Nutze Redis ≥ 7.2 **mit Persistenz** (AOF: `appendonly yes`, `appendfsync everysec`). Ohne sie vergisst ein
+  Neustart von Redis jede Anwendung: Jede App bekommt bei ihrem nächsten IDENTIFY einen neuen Conduit, und das Gateway
+  übernimmt die Nutzer und öffentlichen Subscriptions vom alten, bevor es ihn löscht. Das Redis in `compose.yml` hat
+  AOF eingeschaltet.
+- Wird das Redis geteilt, gib dem Gateway eine eigene Datenbanknummer (`REDIS_DB`) oder ein `REDIS_KEY_PREFIX` – mit
+  `twive` beginnt jeder Key unten mit `twive:` (`twive:app:<clientId>` und so weiter). Ändert sich das Präfix (oder die
+  Datenbank) später, beginnt alles mit einem leeren Zustand: Die alten Keys bleiben, wo sie sind.
+- Beliebig viele Gateway-Instanzen dürfen sich eine Redis-Datenbank teilen – sie sind ein Gateway: dieselben `REDIS_*`
+  und `REDIS_KEY_PREFIX`, dasselbe `TWITCH_WEBHOOK_SECRET` und dieselbe `TWITCH_WEBHOOK_CALLBACK_URL`. Siehe
+  [mehrere Instanzen](/de/eventsub-gateway/self-hosting/several-instances). Die Instanzen sprechen über Redis Pub/Sub
+  miteinander, das die Datenbanknummer ignoriert; jede Instanz hat ihren eigenen Kanal, mehrere Gateways auf einem
+  Redis bleiben also getrennt.
+
+## ACL {#acl}
+
+Jede Instanz öffnet zwei Verbindungen: eine für Befehle und Lua-Skripte, eine für Pub/Sub. Ein Redis-Nutzer mit ACLs
+braucht neben seinen Keys die Pub/Sub-Befehle (`+@pubsub`) und die Kanäle `&instance:*` (mit einem Key-Präfix
+`&<prefix>:instance:*`).
+
+## Verbindung {#connection}
+
+Das Gateway baut die Verbindung aus den [Variablen](/de/eventsub-gateway/configuration/variables#redis-connection):
+`redis://` oder, mit `REDIS_TLS=true`, `rediss://`, mit kodiertem `REDIS_USERNAME` und `REDIS_PASSWORD`, ein Passwort
+darf also jedes Zeichen enthalten. Ein Verbindungsversuch gibt nach 3 Sekunden auf.
+
+- **Start ohne Redis:** Das Gateway startet trotzdem und versucht es weiter – nach 1 s, 2 s, 3 s … dann alle
+  5 Sekunden.
+- **Ein Befehl, während die Verbindung weg ist,** wartet bis zu 3 Sekunden, ob sie zurückkommt, und schlägt dann fehl,
+  statt in eine Warteschlange zu gehen – was das heißt, steht [unten](#while-redis-is-unreachable).
+- **Verbindung verloren:** dasselbe – es verbindet sich mit denselben Pausen neu. Die Pub/Sub-Verbindung (mehrere
+  Instanzen) verbindet sich selbst neu und abonniert ihre Kanäle erneut.
+
+Das Log zeigt jeden Schritt, alle im Modul `REDIS`:
+
+| Meldung                                                   | Bedeutung                                                     |
+|-----------------------------------------------------------|---------------------------------------------------------------|
+| `Connected` (host, port, db, tls, prefix)                 | Verbunden – zeigt, welches Redis und welches Präfix genutzt wird |
+| `Connection failed` / `Connection lost` (reason)          | Keine Verbindung – der Grund kommt von Redis oder vom Netzwerk |
+| `Reconnecting` (in, attempt)                              | Der nächste Versuch und wann er läuft                         |
+| `Pub/Sub connection lost` / `Pub/Sub connection back, …`  | Die zweite Verbindung der Instanz                             |
+
+Das mitgelieferte Redis von `compose.yml` hat kein Passwort – mit gesetztem `REDIS_USERNAME` oder `REDIS_PASSWORD`
+schlägt die Verbindung fehl.
+
+## Solange Redis nicht erreichbar ist {#while-redis-is-unreachable}
+
+Das Gateway läuft weiter, aber alles, was seinen Zustand braucht, wartet oder weicht aus:
+
+- **`GET /health`** antwortet mit `503`, `"status": "degraded"` und `"redis": {"ok": false}`; die Zähler unter
+  `gateway` sind `null`. Der Docker-Health-Check schlägt fehl, und der Health-Push meldet das Gateway als ausgefallen
+  (siehe [Überwachung](/de/eventsub-gateway/operations/monitoring)).
+- **IDENTIFY und RESUME**, die an Redis scheitern, bekommen INVALID_SESSION "Service temporarily unavailable, try again
+  later" – Clients versuchen es erneut (siehe [IDENTIFY](/de/eventsub-gateway/reference/identify#answer)).
+- **Webhooks** werden weiter zugestellt. Duplikate lassen sich in der Zeit nicht erkennen, eine Nachricht, die Twitch
+  doppelt sendet, kann die Clients also doppelt erreichen; das Log zeigt
+  `Could not check for duplicates, processing the message anyway`.
+- **Limits** – die Verbindungen pro Adresse, die fehlgeschlagenen Authentifizierungen und Twitchs Request-Bucket –
+  zählen bis zur Rückkehr von Redis auf jeder Instanz für sich.
+
+## Cluster-Protokoll {#cluster-protocol}
+
+Jede Gateway-Version hat ein Cluster-Protokoll – das Format ihrer Daten in Redis und der Nachrichten zwischen
+Instanzen. Die erste Instanz auf einer leeren Datenbank speichert es in `meta:protocol`. Bei jedem Start prüft eine
+Instanz es:
+
+| Meldung (Exit-Code 1)                                                          | Ursache                                                                |
+|--------------------------------------------------------------------------------|------------------------------------------------------------------------|
+| `The data in this Redis database is from another gateway version`              | Die Daten stammen von einer Version mit einem anderen Cluster-Protokoll |
+| `Another gateway version runs on this Redis database, stop it first`           | Eine laufende Instanz hat ein anderes Cluster-Protokoll – das Log listet sie |
+
+Die Release Notes einer Major-Version sagen, wann sie das Cluster-Protokoll erhöht und was zu tun ist – siehe
+[Aktualisieren](/de/eventsub-gateway/operations/updating).
+
+## Keys {#keys}
+
+Jeder Key ist `<entity>:<id>` für einen Datensatz und `<entity>:<id>:<part>` für das, was dazugehört – in einem
+Redis-Browser (z. B. RedisInsight) ist jeder `:`-Teil ein Ordner, alles einer Anwendung liegt also unter
+`app:<clientId>`. Die Keys im Plural (`apps`, `instances`, `app:<clientId>:sessions`) sind SETs, die die Datensätze
+listen; das Gateway scannt Redis nie. JSON-Werte sind so lesbar, wie sie sind.
+
+| Key                                         | Typ     | TTL                          | Enthält                                                                |
+|---------------------------------------------|---------|------------------------------|------------------------------------------------------------------------|
+| `meta:protocol`                             | string  | –                            | Cluster-Protokoll, mit dem die Daten geschrieben wurden – ein anderes startet nicht |
+| `instances`                                 | set     | –                            | IDs der Instanzen, die sich angemeldet haben (weggefallene bis zum Aufräumen) |
+| `instance:<instanceId>`                     | JSON    | 15 s, erneuert               | Lebenszeichen einer laufenden Instanz (Startzeit, Cluster-Protokoll)   |
+| `instance:<instanceId>:connections`         | hash    | –                            | Anteil der Instanz an den Verbindungen pro Adresse                     |
+| `instance:<instanceId>:inbox`               | channel | –                            | Pub/Sub-Kanal der Instanz – kein Key, nichts wird gespeichert          |
+| `lock:<name>`                               | string  | 30 s, erneuert               | Halter eines Locks, z. B. `lock:app:<clientId>:setup`, `lock:job:cleanup` |
+| `apps`                                      | set     | –                            | Client-IDs aller Anwendungen                                           |
+| `app:<clientId>`                            | JSON    | –                            | Anwendung: Bot-Nutzer, Subscription-Typen, Conduit, Flags              |
+| `app:<clientId>:token`                      | JSON    | Lebensdauer des Tokens       | App Access Token und ein Hash des Client Secrets                       |
+| `app:<clientId>:users`                      | set     | –                            | Nutzer, die die Anwendung autorisiert haben                            |
+| `app:<clientId>:revocation:<userId>`        | string  | 1 h                          | Wann ein Nutzer die Anwendung widerrufen hat                           |
+| `app:<clientId>:subscriptions`              | hash    | –                            | Öffentliche Subscriptions, die die Anwendung angefordert hat           |
+| `app:<clientId>:usage`                      | JSON    | 2 h, stündlich erneuert      | Subscription-Nutzung bei Twitch und ihre Limit-Stufe                   |
+| `app:<clientId>:rate-limit`                 | hash    | 10 min, erneuert             | Twitchs Request-Bucket der App: verbleibende Punkte, Zeitpunkt, Größe  |
+| `app:<clientId>:sessions`                   | set     | –                            | Session-IDs der Anwendung                                              |
+| `app:<clientId>:session:<sessionId>`        | JSON    | Resume-Timeout, erneuert     | Session: Events, Verbindung, Instanz                                   |
+| `app:<clientId>:session:<sessionId>:seq`    | string  | Resume-Timeout, erneuert     | Letzte Sequenznummer der Session                                       |
+| `app:<clientId>:session:<sessionId>:buffer` | list    | Resume-Timeout, erneuert     | Replay-Buffer der Session                                              |
+| `app:<clientId>:connection:<connectionId>`  | JSON    | 2 Heartbeats, erneuert       | Identifizierte Verbindung, letzter Heartbeat                           |
+| `pending-connection:<connectionId>`         | JSON    | Identify-Timeout             | Verbindung vor IDENTIFY oder RESUME                                    |
+| `address:<address>:connections`             | string  | –                            | Offene Verbindungen einer Client-Adresse über alle Instanzen zusammen  |
+| `address:<address>:auth-failures`           | string  | das Zeitfenster              | Fehlgeschlagene IDENTIFY/RESUME einer Client-Adresse                   |
+| `eventsub:message:<messageId>`              | string  | 10 min                       | Schon zugestellte Webhook-Nachricht – eine Wiederholung wird verworfen |
+
+`<address>` ist eine IPv4-Adresse oder ein IPv6-Präfix mit `-` statt `:` (`2001-db8-1-2--/64`), damit es ein Teil
+bleibt.
+
+Diese Daten sichern und wiederherstellen: [Backups](/de/eventsub-gateway/operations/backups).

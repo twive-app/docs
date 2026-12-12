@@ -1,0 +1,87 @@
+---
+title: "Close Codes"
+description: "Warum das Gateway deine Verbindung geschlossen hat und was du tun solltest."
+icon: "door-closed"
+---
+
+Was dein Client bei jedem tun sollte, erklärt [Sessions und Resume](/de/eventsub-gateway/guides/sessions-and-resume).
+
+## Close Codes {#close-codes}
+
+| Code | Name                  | Session          | Was tun                       | Beschreibung                                                               |
+|------|-----------------------|------------------|-------------------------------|----------------------------------------------------------------------------|
+| 4000 | Unknown error         | fortsetzbar      | RESUME                        | Etwas ist schiefgegangen, oder dein Client liest zu langsam (unten)        |
+| 4001 | Unknown opcode        | fortsetzbar      | RESUME                        | Du hast einen ungültigen Opcode gesendet                                   |
+| 4002 | Decode error          | fortsetzbar      | RESUME                        | Ungültiges JSON oder ungültige Form des Payloads                           |
+| 4003 | Not authenticated     | –                | rechtzeitig IDENTIFY/RESUME   | Kein IDENTIFY/RESUME rechtzeitig (standardmäßig 30 Sekunden)               |
+| 4004 | Authentication failed | unverändert      | Zugangsdaten korrigieren      | Ungültige `clientId`, `clientSecret` oder `botUserId`                      |
+| 4005 | Already authenticated | fortsetzbar      | RESUME                        | IDENTIFY/RESUME doppelt gesendet oder während eins noch läuft              |
+| 4006 | Invalid seq           | endet            | IDENTIFY                      | `seq` von RESUME ist höher als die Sequenz der Session                     |
+| 4007 | Rate limited          | fortsetzbar / –  | weniger senden / Backoff      | Standardmäßig mehr als 120 Payloads pro Minute, oder ein Verbindungslimit (unten) |
+| 4008 | Heartbeat timeout     | fortsetzbar      | RESUME                        | Kein HEARTBEAT innerhalb von 1,5 × `heartbeatInterval`                     |
+| 4009 | Invalid API version   | –                | `v` korrigieren               | Nicht unterstützter Query-Parameter `v`                                    |
+| 4010 | Invalid events        | –                | die Liste korrigieren         | Ungültiger Name in `events` oder `subscriptionTypes`                       |
+| 4011 | Session replaced      | gewechselt       | nicht neu verbinden           | Die Session wurde auf einer anderen Verbindung fortgesetzt                 |
+| 4012 | Reconnect requested   | fortsetzbar      | RESUME                        | Nach RECONNECT gesendet, z. B. um das App Access Token zu erneuern         |
+| 4013 | Invalid shard         | –                | `shard` korrigieren           | `shard` ist nicht `[id, count]` mit `0 ≤ id < count ≤ 256`                 |
+| 1012 | Service restart       | fortsetzbar      | RESUME                        | Das Gateway startet neu (nach RECONNECT gesendet)                          |
+
+"–" heißt, die Verbindung hatte noch keine Session. Schließt du die Verbindung selbst mit `1000` oder `1001`, endet
+die Session – nimm einen anderen Code (z. B. `4000`), wenn du danach
+[RESUME](/de/eventsub-gateway/reference/connection-lifecycle#resume-op-2) machen willst.
+
+## Begründungen {#close-reasons}
+
+Jedes Schließen kommt mit einer Begründung – logge sie, sie sagt dir, welcher Fall es war. Das Gateway sendet diese:
+
+| Code | Begründung                                                                                               |
+|------|----------------------------------------------------------------------------------------------------------|
+| 4000 | `Unknown error` · `Client too slow, RESUME` · `Service temporarily unavailable, try again later`         |
+| 4001 | `Unknown opcode <op>` – auch für die Opcodes, die nur der Server sendet (0, 3, 5, 6, 7)                  |
+| 4002 | `Invalid JSON` · `Invalid payload` (kein ganzzahliges `op`) · `Invalid IDENTIFY payload` · `Invalid RESUME payload` · `Invalid HEARTBEAT payload` |
+| 4003 | `You must IDENTIFY or RESUME within 30 seconds`                                                          |
+| 4004 | `Invalid clientId or clientSecret` · `Invalid botUserId`                                                 |
+| 4005 | `Already authenticated`                                                                                  |
+| 4006 | `Invalid sequence`                                                                                       |
+| 4007 | `You are sending too many payloads` · `Too many connections from your address` · `Too many connections, try again later` · `Too many failed authentication attempts, try again later` |
+| 4008 | `Heartbeat timed out`                                                                                    |
+| 4009 | `Unsupported gateway version <v>`                                                                        |
+| 4010 | `Unknown events: …` · `Invalid subscription types: …` (bis zu 5 Namen)                                   |
+| 4011 | `Session was resumed on another connection`                                                              |
+| 4012 | `App access token renewal, RESUME`                                                                       |
+| 4013 | `Invalid shard [<id>, <count>]: needs 0 ≤ id < count ≤ 256`                                              |
+| 1012 | `Gateway is restarting, please resume`                                                                   |
+
+Eine Begründung ist höchstens 123 Bytes lang (die Grenze von WebSocket) – eine längere wird gekürzt. Parse sie nicht:
+Entscheide nach dem Code.
+
+## Payloads senden {#sending-payloads}
+
+Dein Client darf standardmäßig 120 Payloads pro Minute senden (`GATEWAY_RATE_LIMIT_MAX_MESSAGES` und
+`GATEWAY_RATE_LIMIT_WINDOW_MS`, siehe [Variablen](/de/eventsub-gateway/configuration/variables#limits)). Die Minute
+beginnt mit dem ersten Payload, und jeder Payload zählt – auch HEARTBEATs und ungültige. Heartbeats im
+Standardintervall von 41,25 Sekunden brauchen höchstens zwei davon pro Minute. Wer das Limit überschreitet, wird mit
+`4007` ("You are sending too many payloads") geschlossen; die Session bleibt fortsetzbar.
+
+## Zu langsames Lesen {#reading-too-slowly}
+
+Der Server puffert Frames, die dein Client noch nicht gelesen hat. Fällt er um mehr als die Hälfte des Replay-Buffers
+zurück (standardmäßig 250 Events), schließt der Server die Verbindung mit `4000` ("Client too slow, RESUME"), solange
+die Lücke noch in den Replay-Buffer passt. Verbinde dich neu und mach RESUME mit dem letzten empfangenen `s` – du
+bekommst jedes verpasste Event. Setzt du zu spät fort und die Lücke passt nicht mehr, bekommst du INVALID_SESSION und
+sendest erneut IDENTIFY.
+
+## Verbindungslimits {#connection-limits}
+
+`4007` direkt nach dem Verbinden – vor HELLO – heißt, der Server hat die Verbindung selbst abgelehnt. Die Begründung
+sagt, warum: `Too many connections from your address`, `Too many connections, try again later` (das Gateway ist voll)
+oder `Too many failed authentication attempts, try again later` (zu viele IDENTIFY/RESUME mit falschem `clientSecret`
+oder unbekannter `botUserId` von deiner Adresse; die Sperre dauert standardmäßig bis zu 10 Minuten).
+
+<Warning>
+  Verbinde dich mit exponentiellem Backoff neu (z. B. 1 s, 2 s, 4 s … bis zu ein paar Minuten) statt sofort – jeder
+  sofortige neue Versuch wird wieder abgelehnt.
+</Warning>
+
+Ein `4007` wegen zu vieler Payloads behält deine Session: Verbinde dich neu und mach RESUME. Wie die Limits auf der
+Seite des Gateways funktionieren: [Verbindungslimits](/de/eventsub-gateway/configuration/limits#connection-limits).

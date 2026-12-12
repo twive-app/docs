@@ -1,0 +1,67 @@
+# The labels of this repository – synced to GitHub by workflows/labels.yml on every change on main.
+# Labels that aren't listed here are kept. "aliases" renames an existing label (its issues keep it).
+# Relied on by: bug (content issue form), enhancement (page request form), dependencies and ci (dependabot.yml).
+
+# Kind
+- name: bug
+  color: "d73a4a"
+  description: Something on the site is wrong – a fact, an outdated page, a broken link or layout
+  aliases: [bugfix]
+- name: enhancement
+  color: "a2eeef"
+  description: A new page or section, or a better explanation
+  aliases: [features]
+- name: breaking
+  color: "b60205"
+  description: A page moves or disappears – old links break unless a redirect is added
+- name: dependencies
+  color: "0366d6"
+  description: Updates of the Mintlify CLI, other npm packages or GitHub Actions
+- name: chore
+  color: "ededed"
+  description: Maintenance without changes readers notice
+
+# Area
+- name: eventsub-gateway
+  color: "c5def5"
+  description: The EventSub Gateway tab (eventsub-gateway/)
+- name: welcome
+  color: "c5def5"
+  description: The Welcome tab and what concerns every tool (index.mdx)
+- name: navigation
+  color: "c5def5"
+  description: Tabs, groups, redirects and settings in docs.json
+- name: design
+  color: "c5def5"
+  description: Theme, style.css, fonts, logo and diagrams
+- name: ci
+  color: "c5def5"
+  description: Workflows, automation and publishing
+
+# Status
+- name: needs info
+  color: "fbca04"
+  description: More information is needed – the page, what is wrong or the source
+- name: help wanted
+  color: "008672"
+  description: Contributions welcome
+- name: good first issue
+  color: "7057ff"
+  description: A small, clearly described task to get started
+- name: upstream
+  color: "f9d0c4"
+  description: The tool has to change first – the issue belongs in its repository
+
+# Closed without a change
+- name: duplicate
+  color: "cfd3d7"
+  description: This issue or pull request already exists
+- name: invalid
+  color: "e4e669"
+  description: This doesn't seem right
+- name: wontfix
+  color: "ffffff"
+  description: This will not be worked on
+- name: question
+  color: "d876e3"
+  description: Further information is requested

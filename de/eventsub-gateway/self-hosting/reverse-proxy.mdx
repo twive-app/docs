@@ -1,0 +1,160 @@
+---
+title: "Reverse Proxy und TLS"
+description: "Das Gateway hinter Caddy, Nginx oder Nginx Proxy Manager stellen – und die Client-Adressen weitergeben."
+icon: "shield-halved"
+---
+
+import SelfHostedOnly from "/snippets/de/eventsub-gateway/self-hosted-only.mdx";
+
+<SelfHostedOnly />
+
+## Aufteilungen {#layouts}
+
+Zwei Aufteilungen funktionieren:
+
+- **Zwei Subdomains:** `api.example.com` → `SERVER_PORT` (Webhook, `/twitch/subscriptions`, `/health`, `/metrics`)
+  und `gateway.example.com` → `GATEWAY_PORT`. Clients verbinden sich mit `wss://gateway.example.com/?v=1`.
+- **Eine Domain:** `/twitch/*`, `/health` und `/metrics` → `SERVER_PORT`, alles andere → `GATEWAY_PORT`. Der
+  WebSocket-Server nimmt das Upgrade auf jedem Pfad an, Clients verbinden sich also mit `wss://example.com/?v=1`.
+
+<Note>
+  Der Proxy muss das WebSocket-Upgrade weitergeben und untätige WebSocket-Verbindungen länger offen halten als das
+  Heartbeat-Intervall (`GATEWAY_HEARTBEAT_INTERVAL`, standardmäßig 41,25 s) – 120 s ist ein sicherer Read-Timeout.
+</Note>
+
+## Caddy {#caddy}
+
+TLS und WebSocket-Upgrades laufen automatisch, standardmäßig ohne Idle-Timeout:
+
+<CodeGroup>
+```caddyfile Zwei Subdomains
+api.example.com {
+    reverse_proxy 127.0.0.1:3000
+}
+
+gateway.example.com {
+    reverse_proxy 127.0.0.1:3001
+}
+```
+
+```caddyfile Eine Domain
+example.com {
+    @http path /twitch/* /health /metrics
+    handle @http {
+        reverse_proxy 127.0.0.1:3000
+    }
+    handle {
+        reverse_proxy 127.0.0.1:3001
+    }
+}
+```
+</CodeGroup>
+
+## Nginx {#nginx}
+
+Zertifikate z. B. von certbot:
+
+```nginx
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+server {
+    listen 443 ssl;
+    server_name api.example.com;
+    ssl_certificate     /etc/letsencrypt/live/api.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/api.example.com/privkey.pem;
+
+    location / {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+}
+
+server {
+    listen 443 ssl;
+    server_name gateway.example.com;
+    ssl_certificate     /etc/letsencrypt/live/gateway.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/gateway.example.com/privkey.pem;
+
+    location / {
+        proxy_pass http://127.0.0.1:3001;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_read_timeout 120s;
+        proxy_send_timeout 120s;
+    }
+}
+```
+
+## Nginx Proxy Manager {#nginx-proxy-manager}
+
+Ein Proxy-Host pro Subdomain; schalte beim Gateway-Host **"Websockets Support"** ein.
+
+## Den Proxy prüfen {#check-the-proxy}
+
+Drei Anfragen zeigen, ob beide Ports so erreichbar sind, wie sie sollen:
+
+```bash
+# 200 {"status":"ok", …}
+# oder 503 {"status":"degraded", …}, wenn etwas fehlschlägt
+curl -i https://api.example.com/health
+
+# 404 {"error":"Not Found", …} – der HTTP-Port antwortet
+curl -i https://api.example.com/
+
+# 426 Upgrade Required – der WebSocket-Port antwortet
+curl -i https://gateway.example.com/
+```
+
+Ein `502` oder `504` kommt vom Proxy selbst: Das Gateway läuft nicht, oder der Proxy leitet an den falschen Port
+weiter. Mit der [Aufteilung auf eine Domain](#layouts) antwortet `/` mit `426` und `/health` mit `200`. Der echte Test
+ist ein Client: [prüfen, dass alles funktioniert](/de/eventsub-gateway/self-hosting/docker-compose#check-that-everything-works).
+
+Anfragen an den HTTP-Port dürfen einen Body von höchstens 1 MB haben (sonst `413`) – Twitchs Webhooks bleiben weit
+darunter.
+
+## Client-Adressen (`TRUSTED_PROXIES`) {#client-addresses-trusted_proxies}
+
+Das Gateway nutzt die Adresse des Clients für seine Logs und seine
+[Limits pro Adresse](/de/eventsub-gateway/configuration/limits#connection-limits). Hinter einem Proxy kommt jede
+Anfrage vom Proxy – die echte Adresse steht in `X-Forwarded-For`, das aber jeder Client auch selbst senden kann. Das
+Gateway liest es deshalb nur, wenn die Anfrage von einer Adresse in `TRUSTED_PROXIES` kommt (IPs und CIDRs, IPv4 und
+IPv6, durch Kommas getrennt). Es liest den Header von rechts und nimmt die erste Adresse, die nicht selbst ein
+vertrauenswürdiger Proxy ist. Ohne `TRUSTED_PROXIES` wird `X-Forwarded-For` ignoriert, und alle Clients des Proxys
+teilen sich die Adresse des Proxys – und damit die Limits.
+
+**Mit `compose.yml` ist nichts einzustellen:** Das Gateway vertraut seinem Load Balancer (`TRUSTED_PROXIES` in
+`compose.yml`, ein Wert in `.env` gilt nicht), und der Load Balancer behält das `X-Forwarded-For` jedes Proxys, der
+ihn von einer privaten Adresse aus erreicht – ein Proxy auf dem Host (über die Docker-Bridge), in einem anderen
+Container oder in deinem LAN. Nur ein Proxy, der sich von einer öffentlichen Adresse verbindet (z. B. ein CDN direkt
+auf die veröffentlichten Ports), muss in `trusted_proxies` in der `Caddyfile` eingetragen werden.
+
+Ohne Docker kommt es darauf an, wie der Proxy das Gateway erreicht:
+
+| Setup                                     | Das Gateway sieht        | `TRUSTED_PROXIES`               |
+|-------------------------------------------|--------------------------|---------------------------------|
+| Proxy auf demselben Host                  | `127.0.0.1` / `::1`      | `127.0.0.1,::1`                 |
+| Proxy oder Load Balancer auf einem anderen Rechner | die Adresse dieses Rechners | seine Adresse (oder sein Subnetz) |
+
+Einträge sind einzelne Adressen oder CIDR-Bereiche (bis `/32` für IPv4, `/128` für IPv6); eine IPv4-Adresse in
+IPv6-Schreibweise (`::ffff:127.0.0.1`) zählt als die IPv4-Adresse. Ein ungültiger Eintrag stoppt das Gateway beim
+Start mit `TRUSTED_PROXIES: invalid IP address or CIDR "<entry>"`.
+
+Zum Prüfen startest du mit `LOG_DEBUG=true` (mit `compose.yml` in `compose.yml`, siehe
+[Konfiguration in compose.yml](/de/eventsub-gateway/self-hosting/docker-compose#configuration-in-compose-yml)) und
+öffnest `https://api.example.com/health` – das Log zeigt `GET /health  ip=<address>`. Sobald die Adresse
+weitergegeben wird, zeigt es `ip=<your address> via=<proxy>`.
+
+<Warning>
+  Vertraue nur Adressen, von denen sich niemand außer deinem Proxy verbinden kann. Die Beispiele oben setzen
+  `X-Forwarded-For` richtig: nginx hängt die Adresse des Clients an (`$proxy_add_x_forwarded_for`), Caddy setzt sie
+  standardmäßig.
+</Warning>
+
+Mehrere Instanzen hinter einem Proxy: siehe [mehrere Instanzen](/de/eventsub-gateway/self-hosting/several-instances).

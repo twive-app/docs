@@ -1,0 +1,93 @@
+---
+title: "EventSub Gateway"
+sidebarTitle: "Overview"
+description: "All of Twitch EventSub through one WebSocket connection."
+icon: "circle-info"
+---
+
+The EventSub Gateway delivers Twitch EventSub events to your app over a single WebSocket. The gateway receives
+Twitch's webhooks and takes care of the conduit and the subscriptions – your app needs no public endpoint of its own
+and keeps no subscription bookkeeping.
+
+<img src="/images/diagrams/gateway-flow.svg" alt="Twitch EventSub sends webhooks to the EventSub Gateway, which forwards the events to your app over a WebSocket" />
+
+<Warning>
+  **Work in progress.** The gateway is covered by unit, flow and integration tests, but it has not yet been tested in
+  production at scale – many apps, many users, high event volume. The protocol and the configuration may still change
+  before a stable `v1.0.0`. Please [open an issue](https://github.com/twive-app/eventsub-gateway/issues/new/choose)
+  when something doesn't work.
+</Warning>
+
+You can connect to the cloud at `wss://gateway.twive.app/?v=1` or run your own – see
+[cloud or self-hosted](/eventsub-gateway/cloud-or-self-hosted).
+
+## How it works
+
+1. You connect and **IDENTIFY** with the client id + secret of your Twitch application.
+2. The gateway creates an EventSub [conduit](https://dev.twitch.tv/docs/eventsub/handling-conduit-events/) for your
+   application, subscribes to `user.authorization.grant`/`revoke` and points the conduit to its own webhook.
+3. Whenever a user authorizes your application, the gateway subscribes to every event the granted scopes allow – or
+   only to your `subscriptionTypes` – and then sends `USER_SUBSCRIBED`; from then on the user's events arrive.
+4. Every EventSub notification is forwarded to all sessions of your application as a **DISPATCH**.
+5. While a client is connected, the gateway checks the conduit every 5 minutes: a shard Twitch disabled after delivery
+   failures is enabled again, a conduit Twitch deleted is replaced and every subscription is created again. Events in
+   between are lost, and `application.conduitId` from READY is outdated after a replacement.
+
+If no client of your application is connected for a while (30 days by default), the gateway deletes its conduit and
+Twitch stops sending events. Your next IDENTIFY sets everything up again – only users who authorized your application
+in between have to authorize it again. After a longer time (180 days by default) the gateway forgets your application
+completely, and all users have to authorize it again (see [inactive apps](/eventsub-gateway/configuration/limits#inactive-apps)).
+
+## Cloud or self-hosted
+
+The gateway runs as the **cloud** at `gateway.twive.app` or **self-hosted** on your own server – the same software
+and the same protocol, only the URL changes. What differs, what each one gives you and which one fits you:
+[cloud or self-hosted](/eventsub-gateway/cloud-or-self-hosted).
+
+Values these pages write as **by default** – timeouts, buffer sizes, limits – are the defaults of a self-hosted
+gateway; the cloud's aren't published yet (see
+[what stays the same](/eventsub-gateway/cloud-or-self-hosted#what-stays-the-same)).
+
+## Your client secret
+
+Both IDENTIFY and RESUME carry the client id and secret of your Twitch application – on the cloud as on your own
+gateway. The client secret is only used to obtain an app access token, the gateway stores a hash, never the secret.
+Secrets and tokens never appear in logs, and repeated wrong credentials block the address for a while (see
+[connection limits](/eventsub-gateway/configuration/limits#connection-limits)).
+
+Because the secret is never stored, only an IDENTIFY or RESUME can renew the app access token – the gateway asks your
+client to reconnect a day before the token expires (see [RECONNECT](/eventsub-gateway/reference/connection-lifecycle#reconnect-op-6)).
+
+## Connect an app
+
+For app developers, in short:
+
+1. Connect to `wss://gateway.twive.app/?v=1` and send IDENTIFY with the client id and secret of your
+   Twitch app, optionally `botUserId` (needed for chat events via `channel:bot`), `subscriptionTypes` (only these
+   types are subscribed for your users) and an `events` filter (only these reach this session).
+2. Users authorize your app as usual via OAuth with the scopes you need. The gateway receives the
+   `user.authorization.grant` and subscribes to every event those scopes allow (or your `subscriptionTypes`) – nothing
+   else to do.
+3. Events arrive as DISPATCH; after a disconnect, RESUME replays what was missed.
+
+<Note>
+  The gateway only learns about users through `user.authorization.grant`: users who authorized your app **before** it
+  first connected to the gateway have to authorize it again.
+</Note>
+
+The [quickstart](/eventsub-gateway/quickstart) walks through the first connection, the guides explain the protocol with
+examples, and the [Reference](/eventsub-gateway/reference/payloads-and-opcodes) lists every field.
+
+## Next steps
+
+<Columns cols={3}>
+  <Card title="Guides" icon="book-open" href="/eventsub-gateway/guides/identify-and-filters">
+    IDENTIFY and filters, sharding, sessions and resume, subscribing to other channels.
+  </Card>
+  <Card title="Reference" icon="code" href="/eventsub-gateway/reference/payloads-and-opcodes">
+    Payloads, opcodes, READY, events, close codes and the HTTP API.
+  </Card>
+  <Card title="Self-hosting" icon="server" href="/eventsub-gateway/self-hosting/requirements">
+    Run your own gateway with Docker, without Docker or in the Pelican Panel.
+  </Card>
+</Columns>

@@ -1,0 +1,288 @@
+---
+title: "Andere Kanäle abonnieren"
+description: "Die Subscriptions deiner Anwendung auflisten und Kanäle abonnieren, die sie nie autorisiert haben – über HTTP."
+icon: "bell"
+---
+
+Neben dem WebSocket hat der HTTP-Server des Gateways Endpunkte für deine Anwendung: ihre Subscriptions auflisten und
+Events von Kanälen abonnieren, die sie nie autorisiert haben. Jeder Endpunkt ist in der Referenz beschrieben:
+[HTTP-API des EventSub Gateways](/de/eventsub-gateway/reference/http-api/subscriptions-auflisten).
+
+| Server          | Basis-URL                                                                                                        |
+|-----------------|------------------------------------------------------------------------------------------------------------------|
+| Cloud           | `https://api.twive.app`                                                                                          |
+| Selbst gehostet | der Host des Webhooks, z. B. `https://api.example.com` (siehe [Reverse Proxy](/de/eventsub-gateway/self-hosting/reverse-proxy)) |
+
+## Authentifizierung {#authentication}
+
+Sende Client-ID und Secret als Basic-Authentifizierung – dieselben Zugangsdaten wie in
+[IDENTIFY](/de/eventsub-gateway/reference/identify):
+
+<CodeGroup dropdown>
+```js Authentifizierung
+const api =
+    "https://api.twive.app/twitch/subscriptions";
+const id = process.env.TWITCH_CLIENT_ID;
+const secret = process.env.TWITCH_CLIENT_SECRET;
+const auth = "Basic " + btoa(`${id}:${secret}`);
+
+const response = await fetch(api, {
+    headers: {Authorization: auth},
+});
+const {subscriptions} = await response.json();
+```
+
+```python Authentifizierung
+import os
+
+import requests
+
+api = "https://api.twive.app/twitch/subscriptions"
+auth = (
+    os.environ["TWITCH_CLIENT_ID"],
+    os.environ["TWITCH_CLIENT_SECRET"],
+)
+
+response = requests.get(api, auth=auth)
+subscriptions = response.json()["subscriptions"]
+```
+</CodeGroup>
+
+Der Header ist `Basic ` und `<client id>:<client secret>` in Base64. Die Beispiele auf dieser Seite nutzen `api` und
+`auth` von hier. Sie verwenden Top-Level-`await`: In Bun laufen sie so, wie sie sind, in Node.js setze
+`"type": "module"` in deiner `package.json`. Die Python-Beispiele nutzen
+[`requests`](https://requests.readthedocs.io) (`pip install requests`) – `auth` ist das Paar aus Client-ID und
+Secret, das `requests` als Basic-Authentifizierung sendet.
+
+Fehlende oder ungültige Zugangsdaten beantworten die Endpunkte mit `401`
+(`Authorization: Basic <client id>:<client secret> required` oder `Invalid client id or client secret`). Zu viele
+fehlgeschlagene Authentifizierungen von deiner Adresse beantworten sie mit `429` – die Sperre teilen sie mit
+IDENTIFY/RESUME (siehe [Verbindungslimits](/de/eventsub-gateway/configuration/limits#connection-limits)). Deine
+Anwendung braucht einen Conduit, also sende zuerst IDENTIFY: Ohne einen – nie identifiziert oder
+[inaktiv](/de/eventsub-gateway/configuration/limits#inactive-apps) – antworten die Endpunkte mit `404` ("This
+application has no conduit yet – IDENTIFY first"). Ist Twitch zum Prüfen der Zugangsdaten nicht erreichbar, antworten
+sie mit `503` – versuch es später erneut.
+
+Jeder Fehler hat denselben JSON-Body:
+
+```json
+{
+  "error": "Bad Request",
+  "statusCode": 400,
+  "message": "condition needs broadcaster_user_id"
+}
+```
+
+## Subscriptions auflisten {#listing-subscriptions}
+
+Welche Subscriptions hält das Gateway gerade für deine Anwendung? Frag den HTTP-Server mit Client-ID und Secret als
+Basic-Authentifizierung:
+
+<CodeGroup dropdown>
+```js Subscriptions auflisten
+const query = "?user_id=111,222&type=stream.online";
+const response = await fetch(api + query, {
+    headers: {Authorization: auth},
+});
+const {total, subscriptions} = await response.json();
+```
+
+```python Subscriptions auflisten
+query = {"user_id": "111,222", "type": "stream.online"}
+response = requests.get(api, params=query, auth=auth)
+data = response.json()
+total, subscriptions = data["total"], data["subscriptions"]
+```
+</CodeGroup>
+
+Jeder Filter nimmt bis zu 10 Werte, wiederholt (`?type=stream.online&type=stream.offline`) oder durch Kommas getrennt
+(`?type=stream.online,stream.offline`): Eine Subscription passt, wenn sie **einen** der Werte hat. Filter lassen sich
+kombinieren: Eine Subscription muss **jeden** angegebenen Filter erfüllen – `?user_id=111,222&type=stream.online`
+listet die `stream.online`-Subscriptions beider Nutzer. Ohne Filter bekommst du jede Subscription, und eine
+Subscription, die mehrere Werte trifft (z. B. eine Chat-Subscription mit dem Broadcaster und deinem Bot in `user_id`),
+steht einmal in der Liste.
+
+Twitch selbst filtert nach einem Wert pro Anfrage, deshalb fragt das Gateway Twitch einmal pro Wert des ersten
+angegebenen Filters (in der Reihenfolge `user_id`, `type`, `status`) und prüft die anderen selbst – das Beispiel oben
+kostet zwei Anfragen.
+
+```json
+{
+  "conduitId": "…",
+  "total": 42,
+  "totalCost": 0,
+  "maxTotalCost": 10000,
+  "subscriptions": [
+    {
+      "id": "f1c2a387-…",
+      "type": "channel.chat.message",
+      "version": "1",
+      "status": "enabled",
+      "condition": {
+        "broadcaster_user_id": "111",
+        "user_id": "999"
+      },
+      "cost": 0,
+      "createdAt": "2026-11-15T18:21:00.000Z",
+      "requested": false
+    }
+  ]
+}
+```
+
+`subscriptions` enthält nur die Subscriptions auf dem Conduit des Gateways – auch deaktivierte, damit `status` zeigt,
+warum eine aufgehört hat. `requested` markiert die, die du selbst angelegt hast (siehe unten). `total`, `totalCost`
+und `maxTotalCost` sind die Werte deiner ganzen Anwendung bei Twitch.
+
+Parameter und Statuscodes: [Subscriptions auflisten](/de/eventsub-gateway/reference/http-api/subscriptions-auflisten).
+
+## Andere Kanäle abonnieren {#subscribing-to-other-channels}
+
+Manche Events brauchen keine Autorisierung, du kannst sie also für **jeden** Kanal empfangen – z. B. Live-Meldungen
+von Streamern, die deine Anwendung nie autorisiert haben. Abonniere mit derselben Basic-Authentifizierung:
+
+<CodeGroup dropdown>
+```js Abonnieren
+const headers = {
+    Authorization: auth,
+    "Content-Type": "application/json",
+};
+const body = JSON.stringify({
+    type: "stream.online",
+    condition: {broadcaster_user_id: "111"},
+});
+
+const response = await fetch(api, {
+    method: "POST",
+    headers,
+    body,
+});
+// 201: created ist true – 200: sie bestand schon
+const {created} = await response.json();
+```
+
+```python Abonnieren
+body = {
+    "type": "stream.online",
+    "condition": {"broadcaster_user_id": "111"},
+}
+
+response = requests.post(api, json=body, auth=auth)
+# 201: created ist True – 200: sie bestand schon
+created = response.json()["created"]
+```
+</CodeGroup>
+
+| Typ                          | Version | Condition                                                  |
+|------------------------------|---------|------------------------------------------------------------|
+| `stream.online`              | 1       | `broadcaster_user_id`                                      |
+| `stream.offline`             | 1       | `broadcaster_user_id`                                      |
+| `channel.update`             | 2       | `broadcaster_user_id`                                      |
+| `channel.raid`               | 1       | `from_broadcaster_user_id` **oder** `to_broadcaster_user_id` |
+| `channel.shared_chat.begin`  | 1       | `broadcaster_user_id`                                      |
+| `channel.shared_chat.update` | 1       | `broadcaster_user_id`                                      |
+| `channel.shared_chat.end`    | 1       | `broadcaster_user_id`                                      |
+| `user.update`                | 1       | `user_id`                                                  |
+
+`version` ist optional. Das Gateway prüft den Body, bevor es Twitch fragt – jeder Fehler hat sein eigenes `400`:
+
+| Fehler                                          | `message`                                                                     |
+|-------------------------------------------------|-------------------------------------------------------------------------------|
+| Kein JSON                                       | `The body must be JSON: {"type": "stream.online", "condition": {...}}`        |
+| Ein Typ, der nicht in der Tabelle steht         | `type must be one of the types without authorization: stream.online, …`       |
+| Eine andere Version                             | `channel.update is supported in version 2`                                    |
+| Ein unbekanntes Feld in `condition`             | `Unknown condition field … – stream.online takes broadcaster_user_id`         |
+| Ein Wert, der keine User-ID ist                 | `Every condition value must be a Twitch user id (a string of digits)`         |
+| Ein fehlendes Feld                              | `condition needs broadcaster_user_id`                                         |
+| `channel.raid` mit keinem oder beiden Feldern   | `Set exactly one of from_broadcaster_user_id, to_broadcaster_user_id`         |
+
+Die Antwort auf einen gültigen Body:
+
+| Status            | Body                                                         | Bedeutet                                                                                                   |
+|-------------------|--------------------------------------------------------------|------------------------------------------------------------------------------------------------------------|
+| `201`             | `{"created": true, "subscription": {…, "requested": true}}`  | Abonniert                                                                                                  |
+| `200`             | `{"created": false, "subscription": null}`                   | Sie bestand schon auf dem Conduit (z. B. `stream.online` eines Nutzers, der deine App autorisiert hat) – wird trotzdem gemerkt |
+| `4xx` von Twitch  | der Fehler mit Twitchs `message`                             | Twitch hat abgelehnt – z. B. `429`, wenn deine Anwendung ihr Subscription-Limit erreicht hat               |
+| `502`             | der Fehler                                                   | Twitch ist fehlgeschlagen – versuch es später erneut                                                       |
+
+Ein `200` ist kein Fehler: Sende dieselbe Subscription so oft du willst, z. B. bei jedem Start deiner App.
+
+Einem Raid in beide Richtungen zu folgen braucht zwei Subscriptions (`headers` – in Python `auth` – wie oben):
+
+<CodeGroup dropdown>
+```js Raids in beide Richtungen
+for (const side of ["from", "to"]) {
+    const field = `${side}_broadcaster_user_id`;
+    const body = JSON.stringify({
+        type: "channel.raid",
+        condition: {[field]: "111"},
+    });
+    await fetch(api, {method: "POST", headers, body});
+}
+```
+
+```python Raids in beide Richtungen
+for side in ["from", "to"]:
+    field = f"{side}_broadcaster_user_id"
+    raid = {
+        "type": "channel.raid",
+        "condition": {field: "111"},
+    }
+    requests.post(api, json=raid, auth=auth)
+```
+</CodeGroup>
+
+Die Events kommen wie alle anderen als [DISPATCH](/de/eventsub-gateway/reference/events#dispatch-events) an (z. B.
+`STREAM_ONLINE`), auf jeder Session deiner Anwendung. Mit einem [Shard](/de/eventsub-gateway/guides/sharding) geht das
+Event an den Shard des Kanals in der Condition.
+
+Das Gateway merkt sich, was du abonniert hast, und legt es neu an, wann immer es einen neuen Conduit braucht – nach
+einem Verlust von Redis, einem von Twitch gelöschten Conduit oder wenn eine App aus der
+[Inaktivität](/de/eventsub-gateway/configuration/limits#inactive-apps) zurückkommt (bis sie vollständig entfernt wird –
+standardmäßig nach 180 Tagen). Nach einem Neustart deiner App oder des Gateways musst du nicht erneut abonnieren.
+
+<Note>
+  Diese Subscriptions **kosten** je 1 gegen das Limit deiner Anwendung bei Twitch (`maxTotalCost`), außer der Nutzer
+  hat deine Anwendung autorisiert.
+</Note>
+
+Request-Body und Statuscodes: [Einen Kanal abonnieren](/de/eventsub-gateway/reference/http-api/einen-kanal-abonnieren).
+
+## Abbestellen {#unsubscribing}
+
+Zum Abbestellen sendest du denselben Body mit `DELETE` – `headers` (in Python `auth`) und `body` wie oben:
+
+<CodeGroup dropdown>
+```js Abbestellen
+const response = await fetch(api, {
+    method: "DELETE",
+    headers,
+    body,
+});
+// 204 – erledigt, 404 – nie mit POST abonniert
+console.log(response.status);
+```
+
+```python Abbestellen
+response = requests.delete(api, json=body, auth=auth)
+# 204 – erledigt, 404 – nie mit POST abonniert
+print(response.status_code)
+```
+</CodeGroup>
+
+| Status | Bedeutet                                                                          |
+|--------|-----------------------------------------------------------------------------------|
+| `204`  | Abbestellt und vergessen                                                          |
+| `404`  | `This application didn't request this subscription` – du hast sie nie mit `POST` abonniert |
+| `502`  | Twitch konnte sie nicht löschen – versuch es später erneut                        |
+
+Hier lässt sich nur entfernen, was du mit `POST` abonniert hast. Subscriptions für Nutzer, die deine Anwendung
+autorisiert haben, folgen stattdessen `subscriptionTypes`: Hat der Nutzer deine Anwendung autorisiert und steht der
+Typ in deinen `subscriptionTypes` (z. B. `stream.online`), antwortet `DELETE` zwar mit `204` und vergisst deine
+Anfrage, aber die Subscription bleibt – du bekommst das Event weiter als Event eines autorisierten Nutzers.
+
+Eine Subscription, die Twitch widerruft (z. B. weil der Nutzer gelöscht wurde), kommt als
+[`SUBSCRIPTION_REVOKED`](/de/eventsub-gateway/reference/events#subscription_revoked) an und wird vergessen – abonniere
+erneut, wenn du sie noch brauchst.
+
+Statuscodes: [Einen Kanal abbestellen](/de/eventsub-gateway/reference/http-api/einen-kanal-abbestellen).

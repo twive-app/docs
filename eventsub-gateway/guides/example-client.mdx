@@ -1,0 +1,506 @@
+---
+title: "Example client"
+description: "A complete gateway client without dependencies – the whole code, how it works and how to build on it."
+icon: "laptop-code"
+---
+
+The example client is a complete EventSub Gateway client in one JavaScript file of about 150 lines, without dependencies:
+heartbeats with a check for a missing HEARTBEAT_ACK, automatic RESUME (also after
+[RECONNECT](/eventsub-gateway/reference/connection-lifecycle#reconnect-op-6) and a gap in `s`), reconnecting with
+backoff, and the app access token from READY and RESUMED. Copy it as the start of your own client.
+
+The file lives in the eventsub-gateway repository as
+[`examples/eventsub-gateway-client.mjs`](https://github.com/twive-app/eventsub-gateway/blob/main/examples/eventsub-gateway-client.mjs)
+– the code below is the same, without the comment at the top of the file, and the repository has the latest
+version.
+
+<Note>
+  The example client exists in JavaScript only – it is the file of the eventsub-gateway repository. The other
+  pages show every step in JavaScript and Python.
+</Note>
+
+## The code
+
+```js eventsub-gateway-client.js lines expandable
+const GATEWAY_URL = process.env.GATEWAY_URL ?? "ws://localhost:3001";
+const credentials = {
+    clientId: process.env.TWITCH_CLIENT_ID,
+    clientSecret: process.env.TWITCH_CLIENT_SECRET,
+};
+
+if (!credentials.clientId || !credentials.clientSecret) {
+    console.error("Set TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET");
+    process.exit(1);
+}
+
+const Op = {
+    Hello: 0,
+    Identify: 1,
+    Resume: 2,
+    Dispatch: 3,
+    Heartbeat: 4,
+    HeartbeatAck: 5,
+    Reconnect: 6,
+    InvalidSession: 7
+};
+// Don't reconnect: wrong credentials/bot, unsupported version, unknown events/types, session resumed elsewhere,
+// invalid shard.
+const fatalCloseCodes = new Set([4004, 4009, 4010, 4011, 4013]);
+// Reconnect, but with a new session (IDENTIFY instead of RESUME).
+const newSessionCloseCodes = new Set([4003, 4006]);
+
+let sessionId = null;
+let sequence = null;
+// The app access token for your own Helix calls – READY hands it over, RESUMED the renewed one.
+let accessToken = null;
+let reconnectAttempts = 0;
+
+/** IDENTIFY data – the same for the first IDENTIFY and every new one after INVALID_SESSION. */
+function identifyData() {
+    return {
+        ...credentials,
+        botUserId: process.env.TWITCH_BOT_USER_ID || undefined,
+        subscriptionTypes: process.env.SUBSCRIPTION_TYPES ? process.env.SUBSCRIPTION_TYPES.split(",") : undefined,
+        events: process.env.EVENTS ? process.env.EVENTS.split(",") : undefined,
+        shard: process.env.SHARD ? process.env.SHARD.split("/").map(Number) : undefined,
+    };
+}
+
+/** Wait before the next connect: 1 s, 2 s, 4 s … up to 30 s, plus up to 1 s at random. */
+function reconnectDelay() {
+    return Math.min(1000 * 2 ** reconnectAttempts++, 30000) + Math.random() * 1000;
+}
+
+function connect() {
+    const ws = new WebSocket(`${GATEWAY_URL}/?v=1`);
+    const send = (op, d = null) => ws.send(JSON.stringify({op, d}));
+    let heartbeatTimer = null;
+    let acknowledged = true;
+
+    ws.addEventListener("message", (event) => {
+        const {op, d, s, t} = JSON.parse(String(event.data));
+
+        // Sequence numbers arrive without gaps – a gap means missed events: reconnect, RESUME replays them.
+        if (s !== null) {
+            if (sequence !== null && s > sequence + 1) {
+                console.warn(`Gap in the sequence (${sequence} → ${s}), resuming`);
+                return ws.close(4000, "sequence gap");
+            }
+            if (sequence !== null && s <= sequence) return;
+            sequence = s;
+        }
+
+        switch (op) {
+            case Op.Hello:
+                heartbeatTimer = setInterval(() => {
+                    // No HEARTBEAT_ACK since the last heartbeat: the connection is dead – reconnect and RESUME.
+                    if (!acknowledged) return ws.close(4000, "no heartbeat ack");
+                    acknowledged = false;
+                    send(Op.Heartbeat, sequence);
+                }, d.heartbeatInterval);
+
+                if (sessionId) send(Op.Resume, {...credentials, sessionId, seq: sequence ?? 0});
+                else send(Op.Identify, identifyData());
+                break;
+
+            case Op.HeartbeatAck:
+                acknowledged = true;
+                break;
+
+            case Op.Dispatch:
+                switch (t) {
+                    case "READY":
+                        sessionId = d.sessionId;
+                        accessToken = d.application.accessToken;
+                        reconnectAttempts = 0;
+                        // With a shard, authorizedUserIds are only the users of its channels.
+                        console.log(`READY – session ${sessionId}${d.shard ? `, shard ${d.shard[0]}/${d.shard[1]}` : ""}, `
+                            + `${d.authorizedUserIds.length} authorized user(s)`);
+                        break;
+
+                    case "RESUMED":
+                        if (d.accessToken !== accessToken) console.log("App access token renewed");
+                        accessToken = d.accessToken;
+                        reconnectAttempts = 0;
+                        console.log(`RESUMED – ${d.replayed} missed event(s) replayed`);
+                        break;
+
+                    case "SUBSCRIPTION_FAILED":
+                        console.warn(`#${s} SUBSCRIPTION_FAILED ${d.type} (${d.status ?? "no answer"}): ${d.message}`, d.condition);
+                        break;
+
+                    case "USER_SUBSCRIBED":
+                        const failed = d.failed.length > 0 ? `, failed: ${d.failed.join(", ")}` : "";
+                        console.log(`#${s} USER_SUBSCRIBED ${d.userId} (${d.reason}) – ${d.events.length} event(s)${failed}`);
+                        break;
+
+                    case "SUBSCRIPTION_REVOKED":
+                        console.warn(`#${s} SUBSCRIPTION_REVOKED ${d.type}: ${d.status}`, d.condition);
+                        break;
+
+                    default:
+                        console.log(`#${s} ${t}`, d);
+                }
+                break;
+
+            case Op.Reconnect:
+                // The server closes right after (1012 or 4012) – the close handler reconnects and RESUMEs.
+                console.log("RECONNECT requested");
+                break;
+
+            case Op.InvalidSession:
+                console.warn("INVALID_SESSION:", d.message);
+                sessionId = null;
+                sequence = null;
+                setTimeout(() => {
+                    if (ws.readyState === WebSocket.OPEN) send(Op.Identify, identifyData());
+                }, 1000 + Math.random() * 4000);
+                break;
+        }
+    });
+
+    ws.addEventListener("close", ({code, reason}) => {
+        clearInterval(heartbeatTimer);
+        console.warn(`Connection closed: ${code} ${reason}`);
+
+        if (fatalCloseCodes.has(code)) process.exit(1);
+        if (newSessionCloseCodes.has(code)) {
+            sessionId = null;
+            sequence = null;
+        }
+
+        setTimeout(connect, reconnectDelay());
+    });
+
+    ws.addEventListener("error", () => console.error("Socket error"));
+}
+
+connect();
+```
+
+## Run it
+
+It uses the global `WebSocket` – Bun, or Node.js ≥ 22. Save the code above as `eventsub-gateway-client.js` and start it with the
+credentials of any Twitch app (from the [Twitch Developer Console](https://dev.twitch.tv/console/apps)):
+
+<CodeGroup>
+```bash Bun
+GATEWAY_URL=wss://gateway.twive.app \
+TWITCH_CLIENT_ID=<client id> \
+TWITCH_CLIENT_SECRET=<client secret> \
+bun eventsub-gateway-client.js
+```
+
+```bash Node.js
+GATEWAY_URL=wss://gateway.twive.app \
+TWITCH_CLIENT_ID=<client id> \
+TWITCH_CLIENT_SECRET=<client secret> \
+node eventsub-gateway-client.js
+```
+</CodeGroup>
+
+| Variable               | Description                                                                                                         |
+|------------------------|---------------------------------------------------------------------------------------------------------------------|
+| `GATEWAY_URL`          | URL of the gateway to connect to, also for RESUME (default `ws://localhost:3001`)                                   |
+| `TWITCH_CLIENT_ID`     | Client id of your Twitch application (required)                                                                     |
+| `TWITCH_CLIENT_SECRET` | Client secret of your Twitch application (required)                                                                 |
+| `TWITCH_BOT_USER_ID`   | User id of your bot account                                                                                         |
+| `SUBSCRIPTION_TYPES`   | Only subscribe to these for authorized users (comma separated, e.g. `channel.chat.message,stream.online`)           |
+| `EVENTS`               | Only receive these (comma separated)                                                                                |
+| `SHARD`                | Only the channels of one shard, as id/count (e.g. `1/3` – start one process per shard, see [sharding](/eventsub-gateway/guides/sharding)) |
+
+Without `TWITCH_CLIENT_ID` or `TWITCH_CLIENT_SECRET` it stops right away with `Set TWITCH_CLIENT_ID and
+TWITCH_CLIENT_SECRET`. It connects to `GATEWAY_URL` with `/?v=1` appended – give the URL without a path.
+
+## What you see
+
+The client logs every step. A session that gets an event, loses its connection to a gateway restart and resumes looks
+like this:
+
+```text Output
+READY – session 2b6c3e64-…, 1 authorized user(s)
+#1 STREAM_ONLINE { … }
+RECONNECT requested
+Connection closed: 1012 Gateway is restarting, please resume
+RESUMED – 2 missed event(s) replayed
+```
+
+| Line                                      | Meaning                                                                                                  |
+|-------------------------------------------|----------------------------------------------------------------------------------------------------------|
+| `READY – session …`                       | IDENTIFY worked – with `SHARD` also `shard 1/3`; the users count only those of the shard                  |
+| `#<s> <EVENT> {…}`                        | An event with its sequence number and data                                                               |
+| `#<s> USER_SUBSCRIBED <user id> (<reason>) – …` | A user's subscriptions are set up – `failed: …` lists the types that couldn't be created                 |
+| `#<s> SUBSCRIPTION_FAILED …` / `SUBSCRIPTION_REVOKED …` | A subscription couldn't be created, or Twitch revoked one                                 |
+| `RECONNECT requested`                     | The gateway asks for a reconnect – the close follows                                                     |
+| `Connection closed: <code> <reason>`      | Every close, with the [close code](/eventsub-gateway/reference/close-codes) and its reason               |
+| `RESUMED – <n> missed event(s) replayed`  | RESUME worked, `<n>` events came from the replay buffer                                                  |
+| `App access token renewed`                | RESUMED brought a new token (after `4012`)                                                               |
+| `Gap in the sequence (…), resuming`       | Events were missing – the client resumes to get them                                                     |
+| `INVALID_SESSION: <message>`              | IDENTIFY or RESUME didn't work – a new IDENTIFY follows in 1–5 seconds                                   |
+
+## How it works
+
+The client is a single `connect()` function that is called again after every close. It keeps three things across
+connections: `sessionId`, the last sequence number and the app access token. Part by part:
+
+<AccordionGroup>
+  <Accordion title="Setup: credentials, opcodes and close codes">
+    The credentials come from the environment, the opcodes are named, and two sets of close codes decide later what
+    happens after a close.
+
+    ```js Setup
+    const GATEWAY_URL = process.env.GATEWAY_URL ?? "ws://localhost:3001";
+    const credentials = {
+        clientId: process.env.TWITCH_CLIENT_ID,
+        clientSecret: process.env.TWITCH_CLIENT_SECRET,
+    };
+
+    if (!credentials.clientId || !credentials.clientSecret) {
+        console.error("Set TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET");
+        process.exit(1);
+    }
+
+    const Op = {
+        Hello: 0,
+        Identify: 1,
+        Resume: 2,
+        Dispatch: 3,
+        Heartbeat: 4,
+        HeartbeatAck: 5,
+        Reconnect: 6,
+        InvalidSession: 7
+    };
+    // Don't reconnect: wrong credentials/bot, unsupported version, unknown events/types, session resumed elsewhere,
+    // invalid shard.
+    const fatalCloseCodes = new Set([4004, 4009, 4010, 4011, 4013]);
+    // Reconnect, but with a new session (IDENTIFY instead of RESUME).
+    const newSessionCloseCodes = new Set([4003, 4006]);
+
+    let sessionId = null;
+    let sequence = null;
+    // The app access token for your own Helix calls – READY hands it over, RESUMED the renewed one.
+    let accessToken = null;
+    let reconnectAttempts = 0;
+    ```
+
+    Reference: [payloads and opcodes](/eventsub-gateway/reference/payloads-and-opcodes),
+    [close codes](/eventsub-gateway/reference/close-codes).
+  </Accordion>
+  <Accordion title="IDENTIFY data and backoff">
+    `identifyData()` builds IDENTIFY from the variables – unset ones stay `undefined` and are left out of the JSON.
+    `reconnectDelay()` doubles the wait on every attempt, up to 30 seconds, plus up to 1 second at random so that many
+    clients don't reconnect at the same moment.
+
+    ```js identifyData() and reconnectDelay()
+    /** IDENTIFY data – the same for the first IDENTIFY and every new one after INVALID_SESSION. */
+    function identifyData() {
+        return {
+            ...credentials,
+            botUserId: process.env.TWITCH_BOT_USER_ID || undefined,
+            subscriptionTypes: process.env.SUBSCRIPTION_TYPES ? process.env.SUBSCRIPTION_TYPES.split(",") : undefined,
+            events: process.env.EVENTS ? process.env.EVENTS.split(",") : undefined,
+            shard: process.env.SHARD ? process.env.SHARD.split("/").map(Number) : undefined,
+        };
+    }
+
+    /** Wait before the next connect: 1 s, 2 s, 4 s … up to 30 s, plus up to 1 s at random. */
+    function reconnectDelay() {
+        return Math.min(1000 * 2 ** reconnectAttempts++, 30000) + Math.random() * 1000;
+    }
+    ```
+
+    Reference: [IDENTIFY](/eventsub-gateway/reference/identify).
+  </Accordion>
+  <Accordion title="Sequence check">
+    Every frame with an `s` is checked before anything else. A gap (`s` more than one above the last) means missed
+    events: it closes with `4000` and resumes, and the replay fills the gap. A frame with an `s` it already has is
+    skipped.
+
+    ```js Sequence check
+        ws.addEventListener("message", (event) => {
+            const {op, d, s, t} = JSON.parse(String(event.data));
+
+            // Sequence numbers arrive without gaps – a gap means missed events: reconnect, RESUME replays them.
+            if (s !== null) {
+                if (sequence !== null && s > sequence + 1) {
+                    console.warn(`Gap in the sequence (${sequence} → ${s}), resuming`);
+                    return ws.close(4000, "sequence gap");
+                }
+                if (sequence !== null && s <= sequence) return;
+                sequence = s;
+            }
+    ```
+
+    Reference: [order and delivery](/eventsub-gateway/reference/payloads-and-opcodes#order-and-delivery).
+  </Accordion>
+  <Accordion title="HELLO: heartbeats, then IDENTIFY or RESUME">
+    On HELLO it starts a timer with `heartbeatInterval` and sends a HEARTBEAT with the last sequence number on every
+    tick. If the previous heartbeat was not acknowledged yet, it closes the connection with `4000` instead – the
+    connection is dead, and the next one resumes. With a `sessionId` from earlier it sends RESUME, otherwise IDENTIFY.
+
+    ```js HELLO and HEARTBEAT_ACK
+            switch (op) {
+                case Op.Hello:
+                    heartbeatTimer = setInterval(() => {
+                        // No HEARTBEAT_ACK since the last heartbeat: the connection is dead – reconnect and RESUME.
+                        if (!acknowledged) return ws.close(4000, "no heartbeat ack");
+                        acknowledged = false;
+                        send(Op.Heartbeat, sequence);
+                    }, d.heartbeatInterval);
+
+                    if (sessionId) send(Op.Resume, {...credentials, sessionId, seq: sequence ?? 0});
+                    else send(Op.Identify, identifyData());
+                    break;
+
+                case Op.HeartbeatAck:
+                    acknowledged = true;
+                    break;
+    ```
+
+    Reference: [HELLO](/eventsub-gateway/reference/connection-lifecycle#hello-op-0),
+    [HEARTBEAT](/eventsub-gateway/reference/connection-lifecycle#heartbeat-op-4),
+    [RESUME](/eventsub-gateway/reference/connection-lifecycle#resume-op-2).
+  </Accordion>
+  <Accordion title="READY and RESUMED">
+    READY gives it the `sessionId` and the app access token, RESUMED the current token – a renewed one replaces the
+    old. Both reset the backoff.
+
+    ```js READY and RESUMED
+                case Op.Dispatch:
+                    switch (t) {
+                        case "READY":
+                            sessionId = d.sessionId;
+                            accessToken = d.application.accessToken;
+                            reconnectAttempts = 0;
+                            // With a shard, authorizedUserIds are only the users of its channels.
+                            console.log(`READY – session ${sessionId}${d.shard ? `, shard ${d.shard[0]}/${d.shard[1]}` : ""}, `
+                                + `${d.authorizedUserIds.length} authorized user(s)`);
+                            break;
+
+                        case "RESUMED":
+                            if (d.accessToken !== accessToken) console.log("App access token renewed");
+                            accessToken = d.accessToken;
+                            reconnectAttempts = 0;
+                            console.log(`RESUMED – ${d.replayed} missed event(s) replayed`);
+                            break;
+    ```
+
+    Reference: [READY](/eventsub-gateway/reference/ready).
+  </Accordion>
+  <Accordion title="Gateway events and everything else">
+    `SUBSCRIPTION_FAILED`, `USER_SUBSCRIBED` and `SUBSCRIPTION_REVOKED` are logged with their most important fields;
+    every other event – the EventSub events of your users – goes to `default`. This is the place for your own code.
+
+    ```js Gateway events and default
+                        case "SUBSCRIPTION_FAILED":
+                            console.warn(`#${s} SUBSCRIPTION_FAILED ${d.type} (${d.status ?? "no answer"}): ${d.message}`, d.condition);
+                            break;
+
+                        case "USER_SUBSCRIBED":
+                            const failed = d.failed.length > 0 ? `, failed: ${d.failed.join(", ")}` : "";
+                            console.log(`#${s} USER_SUBSCRIBED ${d.userId} (${d.reason}) – ${d.events.length} event(s)${failed}`);
+                            break;
+
+                        case "SUBSCRIPTION_REVOKED":
+                            console.warn(`#${s} SUBSCRIPTION_REVOKED ${d.type}: ${d.status}`, d.condition);
+                            break;
+
+                        default:
+                            console.log(`#${s} ${t}`, d);
+                    }
+                    break;
+    ```
+
+    Reference: [events](/eventsub-gateway/reference/events).
+  </Accordion>
+  <Accordion title="RECONNECT and INVALID_SESSION">
+    RECONNECT is only logged – the server closes right after, and the close handler resumes. INVALID_SESSION drops the
+    session and the sequence number, waits 1–5 seconds at random and sends a new IDENTIFY on the same connection.
+
+    ```js RECONNECT and INVALID_SESSION
+                case Op.Reconnect:
+                    // The server closes right after (1012 or 4012) – the close handler reconnects and RESUMEs.
+                    console.log("RECONNECT requested");
+                    break;
+
+                case Op.InvalidSession:
+                    console.warn("INVALID_SESSION:", d.message);
+                    sessionId = null;
+                    sequence = null;
+                    setTimeout(() => {
+                        if (ws.readyState === WebSocket.OPEN) send(Op.Identify, identifyData());
+                    }, 1000 + Math.random() * 4000);
+                    break;
+    ```
+
+    Reference: [RECONNECT](/eventsub-gateway/reference/connection-lifecycle#reconnect-op-6),
+    [INVALID_SESSION](/eventsub-gateway/reference/connection-lifecycle#invalid_session-op-7).
+  </Accordion>
+  <Accordion title="Close codes and reconnect">
+    On every close it stops the heartbeat timer and decides by the code:
+
+    ```js Close handler
+        ws.addEventListener("close", ({code, reason}) => {
+            clearInterval(heartbeatTimer);
+            console.warn(`Connection closed: ${code} ${reason}`);
+
+            if (fatalCloseCodes.has(code)) process.exit(1);
+            if (newSessionCloseCodes.has(code)) {
+                sessionId = null;
+                sequence = null;
+            }
+
+            setTimeout(connect, reconnectDelay());
+        });
+    ```
+
+    | Close codes                                   | What the client does                                    |
+    |-----------------------------------------------|---------------------------------------------------------|
+    | `4004`, `4009`, `4010`, `4011`, `4013`        | Exits – a reconnect would fail the same way             |
+    | `4003`, `4006`                                | Drops the session, reconnects and IDENTIFYs             |
+    | Any other                                     | Reconnects and RESUMEs                                  |
+
+    Reference: [close codes](/eventsub-gateway/reference/close-codes),
+    [RESUME or IDENTIFY?](/eventsub-gateway/guides/sessions-and-resume#resume-or-identify).
+  </Accordion>
+</AccordionGroup>
+
+## Make it your own
+
+The example only logs. To build on it:
+
+<Steps>
+  <Step title="Handle your events">
+    Replace the `default` branch of the DISPATCH switch. `t` is the event name, `d` the `event` object of the EventSub
+    notification, unchanged – e.g. for chat messages:
+
+    ```js
+    default:
+        if (t === "CHANNEL_CHAT_MESSAGE") {
+            const who = d.chatter_user_name;
+            console.log(`${who}: ${d.message.text}`);
+        }
+    ```
+
+    Which events exist and which scope each needs: [event types and scopes](/eventsub-gateway/reference/event-types).
+  </Step>
+  <Step title="Use the access token">
+    `accessToken` is your application's app access token – use it for your own Helix calls (e.g. sending a chat
+    message as your bot), and always the latest one: RESUMED replaces it after a renewal. Mind the
+    [shared rate limit](/eventsub-gateway/reference/ready).
+  </Step>
+  <Step title="Survive your own restarts">
+    Persist `sessionId` and `sequence` (e.g. in a file) and read them before the first `connect()`: a restart within
+    the resume timeout (2 minutes by default) then resumes instead of identifying and gets every missed event. Close the connection with a code other
+    than `1000` or `1001` when you shut down (e.g. `4000`) – those two end the session. See
+    [resume after your own restart](/eventsub-gateway/guides/sessions-and-resume#resume-after-your-own-restart).
+  </Step>
+  <Step title="React to fatal closes">
+    The example exits on `4004`, `4009`, `4010`, `4011` and `4013`. In a service, alert someone instead – each of them
+    needs a fix in the configuration, or (`4011`) means a second process took the session over.
+  </Step>
+  <Step title="Scale out">
+    Run one process per shard with `SHARD` once one process can't keep up – see
+    [sharding](/eventsub-gateway/guides/sharding).
+  </Step>
+</Steps>
