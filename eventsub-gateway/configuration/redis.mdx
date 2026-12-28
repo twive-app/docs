@@ -4,10 +4,6 @@ description: "Redis requirements, ACLs and the keys the gateway writes."
 icon: "database"
 ---
 
-import SelfHostedOnly from "/snippets/eventsub-gateway/self-hosted-only.mdx";
-
-<SelfHostedOnly />
-
 The gateway uses Redis as its only datastore – applications with their tokens, users, public subscriptions and
 subscription usage and request bucket at Twitch, sessions and connections, the running instances and their locks.
 The connection is configured with the [Redis variables](/eventsub-gateway/configuration/variables#redis-connection).

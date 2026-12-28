@@ -4,10 +4,6 @@ description: "Run several gateway instances on one Redis as one gateway."
 icon: "clone"
 ---
 
-import SelfHostedOnly from "/snippets/eventsub-gateway/self-hosted-only.mdx";
-
-<SelfHostedOnly />
-
 Any number of gateway instances can run side by side – on one host or several – as one gateway. Give all of them the
 same Redis database (`REDIS_*`, `REDIS_KEY_PREFIX`), the same `TWITCH_WEBHOOK_SECRET` and the same
 `TWITCH_WEBHOOK_CALLBACK_URL`, and put them behind one load balancer (or your reverse proxy with several upstreams)

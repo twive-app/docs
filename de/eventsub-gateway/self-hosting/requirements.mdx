@@ -4,23 +4,18 @@ description: "Was du brauchst, um dein eigenes EventSub Gateway zu betreiben –
 icon: "list-check"
 ---
 
-import SelfHostedOnly from "/snippets/de/eventsub-gateway/self-hosted-only.mdx";
-
-<SelfHostedOnly />
-
 Betreibe dein eigenes EventSub Gateway – vom leeren Server bis zum ersten Event in einem Client. Das Protokoll, das
 deine Apps sprechen, steht in der [Referenz](/de/eventsub-gateway/reference/payloads-and-opcodes); jede Variable steht
 unter [Variablen](/de/eventsub-gateway/configuration/variables).
 
-## Warum selbst hosten {#why-self-host}
+## Was du selbst bestimmst {#what-you-control}
 
-Die Cloud unter `gateway.twive.app` braucht nichts von dir (siehe
-[Cloud oder selbst gehostet](/de/eventsub-gateway/cloud-or-self-hosted)). Betreibe dein eigenes Gateway für:
+Das Gateway gibt es nur selbst gehostet – eine Cloud-Version gibt es nicht. Damit liegt alles in deiner Hand:
 
 - **Deine eigene Domain.** Clients verbinden sich mit `wss://gateway.example.com/?v=1` (oder einer Domain für alles),
   hinter deinem eigenen Reverse Proxy – siehe [Reverse Proxy und TLS](/de/eventsub-gateway/self-hosting/reverse-proxy).
 - **Dein eigenes Redis.** Redis ist der einzige Datenspeicher des Gateways – Anwendungen mit ihren Tokens, Nutzer,
-  öffentliche Subscriptions, Sessions und Verbindungen. Betreibst du das Gateway, bleiben diese Daten in deinem Redis –
+  öffentliche Subscriptions, Sessions und Verbindungen. Diese Daten bleiben in deinem Redis –
   siehe [Redis](/de/eventsub-gateway/configuration/redis).
 - **Deine eigenen Limits.** Jedes Limit und jeder Timeout ist eine Umgebungsvariable: das Heartbeat-Intervall, der
   Resume-Timeout, der Replay-Buffer, das Nachrichtenlimit, Verbindungen pro Adresse, inaktive Apps und der Anteil an

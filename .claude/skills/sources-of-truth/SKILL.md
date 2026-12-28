@@ -45,9 +45,6 @@ pull request.
 | `reference/openapi.yaml` – the error examples                         | the `HttpErrorResponse.format` calls in `EventSubSubscriptionController.ts` – verbatim, both languages |
 | image tags, versions                                                  | `.github/RELEASING.md`, `docs/SETUP.md`                                                             |
 
-The cloud (`gateway.twive.app`, `api.twive.app`): limits, pricing and availability aren't documented in any
-repository yet – the `TODO` comments in `eventsub-gateway/cloud-or-self-hosted.mdx` stay until they are.
-
 ## The example client
 
 `guides/example-client.mdx` shows the whole of `examples/eventsub-gateway-client.mjs` – **without its header comment**,

@@ -1,14 +1,21 @@
 ---
 title: "Schnellstart"
-description: "Verbinde dich mit gateway.twive.app und empfange dein erstes EventSub-Event."
+description: "Verbinde dich mit deinem Gateway und empfange dein erstes EventSub-Event."
 icon: "bolt"
 ---
 
-Diese Anleitung verbindet einen kleinen Client mit der Cloud unter `wss://gateway.twive.app/?v=1` – von einer neuen
+Diese Anleitung verbindet einen kleinen Client mit deinem Gateway – von einer neuen
 Twitch-Anwendung bis zum ersten Event. Du brauchst [Bun](https://bun.com) oder Node.js ≥ 22 (beide haben ein globales
 `WebSocket`) – oder Python ≥ 3.9 mit dem Paket [`websockets`](https://websockets.readthedocs.io).
 
 <Steps>
+  <Step title="Ein Gateway starten">
+    Das Gateway ist selbst gehostet. Zum Ausprobieren betreibst du es [auf deinem eigenen
+    Rechner](/de/eventsub-gateway/self-hosting/docker-compose#on-your-own-computer) mit Docker Compose und einem Tunnel –
+    dein Client verbindet sich dann mit `ws://localhost:3001`, wie im Code unten. Läuft dein Gateway auf einem Server,
+    nimm stattdessen dessen URL, z. B. `wss://gateway.example.com/?v=1`.
+  </Step>
+
   <Step title="Eine Twitch-Anwendung anlegen">
     Registriere eine Anwendung in der [Twitch Developer Console](https://dev.twitch.tv/console/apps). Das Gateway
     braucht keine eigene Twitch-Anwendung – jede App, die sich verbindet, bringt ihre eigene Client-ID und ihr eigenes
@@ -38,7 +45,7 @@ Twitch-Anwendung bis zum ersten Event. Du brauchst [Bun](https://bun.com) oder N
     const clientSecret = process.env.TWITCH_CLIENT_SECRET;
     const types = ["stream.online", "stream.offline"];
 
-    const url = "wss://gateway.twive.app/?v=1";
+    const url = "ws://localhost:3001/?v=1";
     const socket = new WebSocket(url);
     const send = (op, d) =>
         socket.send(JSON.stringify({op, d}));
@@ -112,7 +119,7 @@ Twitch-Anwendung bis zum ersten Event. Du brauchst [Bun](https://bun.com) oder N
 
 
     async def main():
-        url = "wss://gateway.twive.app/?v=1"
+        url = "ws://localhost:3001/?v=1"
         async with websockets.connect(url) as socket:
             try:
                 async for message in socket:

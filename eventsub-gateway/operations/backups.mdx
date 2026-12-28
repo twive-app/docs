@@ -4,10 +4,6 @@ description: "Back up and restore the gateway's Redis data."
 icon: "floppy-disk"
 ---
 
-import SelfHostedOnly from "/snippets/eventsub-gateway/self-hosted-only.mdx";
-
-<SelfHostedOnly />
-
 Redis is the only place the gateway keeps its state. Losing it isn't fatal – on the next IDENTIFY every app gets a new
 conduit and the gateway takes the users and public subscriptions over from the old one (see
 [Redis](/eventsub-gateway/configuration/redis)) – but every session is gone: clients have to IDENTIFY again, and the

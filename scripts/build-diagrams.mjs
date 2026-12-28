@@ -178,7 +178,7 @@ function flow(t) {
 function lifecycle(t) {
     const W = 680, cx = 130, gx = 550, mid = (cx + gx) / 2;
     const rows = [
-        ["c", L("connect"), "", "wss://gateway.twive.app/?v=1"],
+        ["c", L("connect"), "", "wss://gateway.example.com/?v=1"],
         ["g", "HELLO", "op 0", "heartbeatInterval"],
         ["c", "IDENTIFY", "op 1", L("clientId, clientSecret, filters")],
         ["g", "READY", "op 3", L("sessionId, accessToken, authorized users")],

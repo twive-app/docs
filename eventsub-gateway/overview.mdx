@@ -18,8 +18,7 @@ and keeps no subscription bookkeeping.
   when something doesn't work.
 </Warning>
 
-You can connect to the cloud at `wss://gateway.twive.app/?v=1` or run your own – see
-[cloud or self-hosted](/eventsub-gateway/cloud-or-self-hosted).
+You run the gateway yourself, on your own server or computer – see [self-hosted](#self-hosted).
 
 ## How it works
 
@@ -38,20 +37,22 @@ Twitch stops sending events. Your next IDENTIFY sets everything up again – onl
 in between have to authorize it again. After a longer time (180 days by default) the gateway forgets your application
 completely, and all users have to authorize it again (see [inactive apps](/eventsub-gateway/configuration/limits#inactive-apps)).
 
-## Cloud or self-hosted
+## Self-hosted
 
-The gateway runs as the **cloud** at `gateway.twive.app` or **self-hosted** on your own server – the same software
-and the same protocol, only the URL changes. What differs, what each one gives you and which one fits you:
-[cloud or self-hosted](/eventsub-gateway/cloud-or-self-hosted).
+The gateway is self-hosted only – there is no cloud version. You run it with
+[Docker Compose](/eventsub-gateway/self-hosting/docker-compose), as a
+[standalone executable](/eventsub-gateway/self-hosting/without-docker) or in the
+[Pelican Panel](/eventsub-gateway/self-hosting/pelican); what you need is in
+[requirements](/eventsub-gateway/self-hosting/requirements). These pages use `wss://gateway.example.com` and
+`https://api.example.com` as example URLs – put in the ones of your gateway.
 
-Values these pages write as **by default** – timeouts, buffer sizes, limits – are the defaults of a self-hosted
-gateway; the cloud's aren't published yet (see
-[what stays the same](/eventsub-gateway/cloud-or-self-hosted#what-stays-the-same)).
+Values these pages write as **by default** – timeouts, buffer sizes, limits – are settings you can change (see
+[variables](/eventsub-gateway/configuration/variables)).
 
 ## Your client secret
 
-Both IDENTIFY and RESUME carry the client id and secret of your Twitch application – on the cloud as on your own
-gateway. The client secret is only used to obtain an app access token, the gateway stores a hash, never the secret.
+Both IDENTIFY and RESUME carry the client id and secret of your Twitch application. The client secret is only used to
+obtain an app access token, the gateway stores a hash, never the secret.
 Secrets and tokens never appear in logs, and repeated wrong credentials block the address for a while (see
 [connection limits](/eventsub-gateway/configuration/limits#connection-limits)).
 
@@ -62,7 +63,7 @@ client to reconnect a day before the token expires (see [RECONNECT](/eventsub-ga
 
 For app developers, in short:
 
-1. Connect to `wss://gateway.twive.app/?v=1` and send IDENTIFY with the client id and secret of your
+1. Connect to `wss://gateway.example.com/?v=1` and send IDENTIFY with the client id and secret of your
    Twitch app, optionally `botUserId` (needed for chat events via `channel:bot`), `subscriptionTypes` (only these
    types are subscribed for your users) and an `events` filter (only these reach this session).
 2. Users authorize your app as usual via OAuth with the scopes you need. The gateway receives the

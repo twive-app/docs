@@ -4,23 +4,18 @@ description: "What you need to run your own EventSub Gateway – and how it is l
 icon: "list-check"
 ---
 
-import SelfHostedOnly from "/snippets/eventsub-gateway/self-hosted-only.mdx";
-
-<SelfHostedOnly />
-
 Run your own EventSub Gateway – from an empty server to the first event in a client. For the protocol your apps
 speak, see the [Reference](/eventsub-gateway/reference/payloads-and-opcodes); every variable is listed in
 [variables](/eventsub-gateway/configuration/variables).
 
-## Why self-host
+## What you control
 
-The cloud at `gateway.twive.app` needs nothing from you (see
-[cloud or self-hosted](/eventsub-gateway/cloud-or-self-hosted)). Run your own for:
+The gateway is self-hosted only – there is no cloud version. That puts everything in your hands:
 
 - **Your own domain.** Clients connect to `wss://gateway.example.com/?v=1` (or one domain for everything), behind
   your own reverse proxy – see [reverse proxy and TLS](/eventsub-gateway/self-hosting/reverse-proxy).
 - **Your own Redis.** Redis is the gateway's only datastore – applications with their tokens, users, public
-  subscriptions, sessions and connections. When you run the gateway, that data stays on your Redis – see
+  subscriptions, sessions and connections. That data stays on your Redis – see
   [Redis](/eventsub-gateway/configuration/redis).
 - **Your own limits.** Every limit and timeout is an environment variable: the heartbeat interval, the resume timeout,
   the replay buffer, the message rate limit, connections per address, inactive apps and the share of Twitch's rate

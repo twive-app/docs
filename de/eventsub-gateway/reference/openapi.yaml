@@ -9,10 +9,8 @@ info:
     name: MIT
     url: https://github.com/twive-app/eventsub-gateway/blob/main/LICENSE
 servers:
-  - url: https://api.twive.app
-    description: Cloud (api.twive.app)
   - url: https://{host}
-    description: Selbst gehostet – der Host des Webhooks, also dein `SERVER_PORT` hinter deinem Reverse Proxy
+    description: Der Host des Webhooks, also dein `SERVER_PORT` hinter deinem Reverse Proxy
     variables:
       host:
         default: api.example.com

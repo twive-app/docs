@@ -10,11 +10,11 @@ How a client uses these opcodes – with an example – is explained in the guid
 ## Connecting
 
 ```
-wss://gateway.twive.app/?v=1
+wss://gateway.example.com/?v=1
 ```
 
-This is the cloud. A self-hosted gateway has its own host – e.g. `wss://gateway.example.com` behind your
-reverse proxy (see [reverse proxy and TLS](/eventsub-gateway/self-hosting/reverse-proxy)), locally
+`gateway.example.com` stands for the host of your gateway behind your reverse proxy (see
+[reverse proxy and TLS](/eventsub-gateway/self-hosting/reverse-proxy)); locally you connect to
 `ws://localhost:3001`. To RESUME, you connect to the same URL again.
 
 | Query parameter | Value |   Required  | Description                                                                                                                                                             |

@@ -25,7 +25,6 @@ index.mdx                    Welcome tab: an introduction and one card per tool
 de/                          the German pages – the same tree and paths as the English ones
 eventsub-gateway/            EventSub Gateway tab
 ├── overview.mdx             Get started – what it is
-├── cloud-or-self-hosted.mdx what differs between the cloud and your own gateway
 ├── quickstart.mdx
 ├── getting-help.mdx
 ├── guides/                  explanations with examples – link to the reference
@@ -38,7 +37,6 @@ style.css                    the site font's other weights, code colors, table a
 fonts/                       Neulis Neue as woff2 (Regular, Medium, Bold) – the site font
 logo/                        icon.svg (the icon as vectors) and dark.svg (icon + wordmark, the only logo)
 favicon.svg                  the icon
-snippets/                    the "self-hosted only" callout pages import, de/ for German – no pages
 language-switcher.js         the language switcher in the navbar – Mintlify loads it on every page
 images/diagrams/             diagrams as SVG, de/ in German – built, never edited by hand
 scripts/build-diagrams.mjs   builds images/diagrams/ in both languages (npm run diagrams)
@@ -75,8 +73,8 @@ Short and direct, facts before advice. **Never invent facts** – what the tool'
 `{/* TODO: … */}` comment. Guides explain and link to the reference; the reference lists and links back. Markdown
 tables that fit the content column, app code in JavaScript and Python (a language dropdown; the generated HTTP API
 examples also cURL), `<Tabs>` with exactly `One instance` and
-`Several instances`. Every page shows whether it applies to the cloud, to a self-hosted gateway or both – settings are
-written *by default*. Every rule with examples: [`writing-pages`](../.claude/skills/writing-pages/SKILL.md).
+`Several instances`. The gateway is self-hosted only – no page mentions a cloud – and settings are written
+*by default*. Every rule with examples: [`writing-pages`](../.claude/skills/writing-pages/SKILL.md).
 
 ## Design
 

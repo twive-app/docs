@@ -107,7 +107,6 @@
                                 "icon": "rocket",
                                 "pages": [
                                     "eventsub-gateway/overview",
-                                    "eventsub-gateway/cloud-or-self-hosted",
                                     "eventsub-gateway/quickstart",
                                     "eventsub-gateway/getting-help"
                                 ]
@@ -210,7 +209,6 @@
                                 "icon": "rocket",
                                 "pages": [
                                     "de/eventsub-gateway/overview",
-                                    "de/eventsub-gateway/cloud-or-self-hosted",
                                     "de/eventsub-gateway/quickstart",
                                     "de/eventsub-gateway/getting-help"
                                 ]
@@ -291,6 +289,14 @@
         ]
     },
     "redirects": [
+        {
+            "source": "/eventsub-gateway/cloud-or-self-hosted",
+            "destination": "/eventsub-gateway/self-hosting/requirements"
+        },
+        {
+            "source": "/de/eventsub-gateway/cloud-or-self-hosted",
+            "destination": "/de/eventsub-gateway/self-hosting/requirements"
+        },
         {
             "source": "/de/eventsub-gateway/reference/http-api/list-subscriptions",
             "destination": "/de/eventsub-gateway/reference/http-api/subscriptions-auflisten"

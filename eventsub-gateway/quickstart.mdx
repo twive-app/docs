@@ -1,14 +1,21 @@
 ---
 title: "Quickstart"
-description: "Connect to gateway.twive.app and receive your first EventSub event."
+description: "Connect to your gateway and receive your first EventSub event."
 icon: "bolt"
 ---
 
-This guide connects a small client to the cloud at `wss://gateway.twive.app/?v=1` – from a new Twitch
+This guide connects a small client to your gateway – from a new Twitch
 application to the first event. You need [Bun](https://bun.com) or Node.js ≥ 22 (both have a global `WebSocket`) – or
 Python ≥ 3.9 with the [`websockets`](https://websockets.readthedocs.io) package.
 
 <Steps>
+  <Step title="Start a gateway">
+    The gateway is self-hosted. To try it, run it [on your own
+    computer](/eventsub-gateway/self-hosting/docker-compose#on-your-own-computer) with Docker Compose and a tunnel –
+    your client then connects to `ws://localhost:3001`, as in the code below. If your gateway runs on a server, use its
+    URL instead, e.g. `wss://gateway.example.com/?v=1`.
+  </Step>
+
   <Step title="Create a Twitch application">
     Register an application in the [Twitch Developer Console](https://dev.twitch.tv/console/apps). The gateway needs
     no Twitch application of its own – every app that connects brings its own client id and secret, and the gateway
@@ -38,7 +45,7 @@ Python ≥ 3.9 with the [`websockets`](https://websockets.readthedocs.io) packag
     const clientSecret = process.env.TWITCH_CLIENT_SECRET;
     const types = ["stream.online", "stream.offline"];
 
-    const url = "wss://gateway.twive.app/?v=1";
+    const url = "ws://localhost:3001/?v=1";
     const socket = new WebSocket(url);
     const send = (op, d) =>
         socket.send(JSON.stringify({op, d}));
@@ -112,7 +119,7 @@ Python ≥ 3.9 with the [`websockets`](https://websockets.readthedocs.io) packag
 
 
     async def main():
-        url = "wss://gateway.twive.app/?v=1"
+        url = "ws://localhost:3001/?v=1"
         async with websockets.connect(url) as socket:
             try:
                 async for message in socket:
