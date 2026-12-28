@@ -134,8 +134,8 @@ git clone https://github.com/twive-app/eventsub-gateway.git ../eventsub-gateway
 - **Internal links** are root-relative without extension – `[IDENTIFY](/eventsub-gateway/reference/identify)` – with an
   anchor where you mean a section. A heading with an apostrophe gets an explicit anchor
   (`## Twitch's rate limit {#twitchs-rate-limit}`). Links to a tool's files go to its GitHub repository.
-- **Example URLs:** guides and reference use the cloud – WebSocket `wss://gateway.twive.app/?v=1`, HTTP API
-  `https://api.twive.app`; self-hosting pages use `example.com`.
+- **Example URLs:** WebSocket `wss://gateway.example.com/?v=1`, HTTP API `https://api.example.com` – the gateway is
+  self-hosted only, there is no twive URL to connect to. The quickstart uses `ws://localhost:3001/?v=1`.
 - **MDX:** escape `<`, `{` and `}` in prose (or put them in backticks), use `{/* … */}` for comments.
 
 Every rule with its reasons and examples: the

@@ -4,10 +4,6 @@ description: "Anforderungen an Redis, ACLs und die Keys, die das Gateway schreib
 icon: "database"
 ---
 
-import SelfHostedOnly from "/snippets/de/eventsub-gateway/self-hosted-only.mdx";
-
-<SelfHostedOnly />
-
 Das Gateway nutzt Redis als einzigen Datenspeicher – Anwendungen mit ihren Tokens, Nutzern, öffentlichen Subscriptions
 und ihrer Subscription-Nutzung und ihrem Request-Bucket bei Twitch, Sessions und Verbindungen, die laufenden Instanzen
 und ihre Locks. Die Verbindung konfigurierst du mit den

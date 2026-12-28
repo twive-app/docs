@@ -61,7 +61,7 @@ need a look in the browser. The CLI package is `mint` (not `mintlify`); current 
   `writing-pages`. The language switcher is `language-switcher.js`.
 - **Pages:** Markdown tables that fit the content column; app code in JavaScript **and** Python as `<CodeGroup dropdown>` with the same title on both blocks (the example
   client stays JavaScript; shell commands `bash`; the generated HTTP API examples also cURL); `<Tabs>` with exactly `One instance` and `Several instances` (German: `Eine Instanz`, `Mehrere Instanzen`); root-relative links without extension.
-  Guides and reference use `wss://gateway.twive.app` and `https://api.twive.app`, self-hosting pages `example.com`.
+  Example URLs are `wss://gateway.example.com` and `https://api.example.com` – the gateway is self-hosted only, no page mentions a cloud.
 - **Design:** dark only, the twive colors, Neulis Neue. Diagrams only as SVG built by `scripts/build-diagrams.mjs` – no
   ASCII art, Mermaid or inline `<svg>`. No AI assistant, no analytics or tracking integrations.
 - **Discord:** only settings are modeled (its `docs.json`, read as a template). Never copy its files, CSS, snippets or

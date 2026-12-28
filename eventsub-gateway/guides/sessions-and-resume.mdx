@@ -12,7 +12,7 @@ This guide walks through what your client has to do; the frames and their fields
 
 <Steps>
   <Step title="Connect">
-    Open `wss://gateway.twive.app/?v=1`. The server sends [HELLO](#heartbeats) and starts the timer for IDENTIFY
+    Open `wss://gateway.example.com/?v=1`. The server sends [HELLO](#heartbeats) and starts the timer for IDENTIFY
     or RESUME – 30 seconds by default.
   </Step>
   <Step title="IDENTIFY">
@@ -96,7 +96,7 @@ close the connection (e.g. with `4000`), connect again and RESUME with the last 
 
 <Steps>
   <Step title="Connect to the same URL again">
-    E.g. `wss://gateway.twive.app/?v=1`. A session stays resumable for 2 minutes by default after its connection
+    E.g. `wss://gateway.example.com/?v=1`. A session stays resumable for 2 minutes by default after its connection
     closed, also across gateway restarts.
   </Step>
   <Step title="Send RESUME instead of IDENTIFY">
@@ -281,7 +281,7 @@ You don't have to wait for a real outage:
 - **Drop the connection:** close it from your client with `4000` and check that the next connection RESUMEs and
   `replayed` in RESUMED counts the events you missed.
 - **Miss the window:** stay away longer than the resume timeout (2 minutes by default) – you should get INVALID_SESSION and IDENTIFY again.
-- **Self-hosted:** restart the gateway (`docker compose restart eventsub-gateway`) – your client gets RECONNECT, then
+- **Restart the gateway:** run `docker compose restart eventsub-gateway` – your client gets RECONNECT, then
   `1012`, and RESUMEs once the gateway is back.
 
 ## Read fast enough

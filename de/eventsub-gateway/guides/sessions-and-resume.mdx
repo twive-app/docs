@@ -12,7 +12,7 @@ in der Referenz: [Verbindungsablauf](/de/eventsub-gateway/reference/connection-l
 
 <Steps>
   <Step title="Verbinden">
-    Öffne `wss://gateway.twive.app/?v=1`. Der Server sendet [HELLO](#heartbeats) und startet den Timer für IDENTIFY
+    Öffne `wss://gateway.example.com/?v=1`. Der Server sendet [HELLO](#heartbeats) und startet den Timer für IDENTIFY
     oder RESUME – standardmäßig 30 Sekunden.
   </Step>
   <Step title="IDENTIFY">
@@ -97,7 +97,7 @@ empfangenen `s`.
 
 <Steps>
   <Step title="Dieselbe URL erneut verbinden">
-    Z. B. `wss://gateway.twive.app/?v=1`. Eine Session bleibt standardmäßig 2 Minuten nach dem Schließen ihrer
+    Z. B. `wss://gateway.example.com/?v=1`. Eine Session bleibt standardmäßig 2 Minuten nach dem Schließen ihrer
     Verbindung fortsetzbar, auch über Neustarts des Gateways hinweg.
   </Step>
   <Step title="RESUME statt IDENTIFY senden">
@@ -285,7 +285,7 @@ Du musst nicht auf einen echten Ausfall warten:
   macht und `replayed` in RESUMED die verpassten Events zählt.
 - **Das Zeitfenster verpassen:** Bleib länger weg als der Resume-Timeout (standardmäßig 2 Minuten) – du solltest
   INVALID_SESSION bekommen und erneut IDENTIFY senden.
-- **Selbst gehostet:** Starte das Gateway neu (`docker compose restart eventsub-gateway`) – dein Client bekommt
+- **Das Gateway neu starten:** Führe `docker compose restart eventsub-gateway` aus – dein Client bekommt
   RECONNECT, dann `1012`, und macht RESUME, sobald das Gateway zurück ist.
 
 ## Schnell genug lesen {#read-fast-enough}

@@ -4,10 +4,6 @@ description: "The gateway doesn't start, clients are closed, events don't arrive
 icon: "screwdriver-wrench"
 ---
 
-import SelfHostedOnly from "/snippets/eventsub-gateway/self-hosted-only.mdx";
-
-<SelfHostedOnly />
-
 Start with the log (`docker compose logs eventsub-gateway`, `journalctl -u eventsub-gateway`, the panel console) and
 `GET /health` – most problems name themselves there. For more detail, turn on `LOG_DEBUG=true` (with `compose.yml` in
 [`compose.yml`](/eventsub-gateway/self-hosting/docker-compose#configuration-in-compose-yml)).

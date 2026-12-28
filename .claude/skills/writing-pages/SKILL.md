@@ -29,7 +29,7 @@ and is the reference; the German page says the same – no more, no less – and
 | English                               | German                                   |
 |---------------------------------------|------------------------------------------|
 | guide / reference                     | Anleitung / Referenz                     |
-| the cloud / self-hosted / your own gateway | die Cloud / selbst gehostet / dein eigenes Gateway |
+| self-hosted / your own gateway        | selbst gehostet / dein eigenes Gateway   |
 | by default                            | standardmäßig                            |
 | user / channel / instance             | Nutzer / Kanal / Instanz                 |
 | authorize / revoke                    | autorisieren / widerrufen                |
@@ -57,7 +57,7 @@ and is the reference; the German page says the same – no more, no less – and
 
 - **Never invent facts.** Document only what the tool's repository says – code, `docs/`, examples. A default, a limit,
   a message or a field you haven't found there doesn't go on the page.
-- What isn't known yet is a comment in the page: `{/* TODO: limits of the cloud */}`.
+- What isn't known yet is a comment in the page: `{/* TODO: community channel */}`.
 - Messages and log lines are quoted **verbatim** from the code – never paraphrased inside backticks.
 
 ## Guides and reference
@@ -152,24 +152,16 @@ Where the setup differs between one instance and several, use `<Tabs>` with exac
 </Tabs>
 ```
 
-## Cloud or self-hosted
+## Self-hosted only
 
-A reader must always see whether something applies to the cloud (`gateway.twive.app`), to a self-hosted gateway or
-to both. `eventsub-gateway/cloud-or-self-hosted.mdx` is the one page that compares them – the differences, what each one
-gives and costs you, and who it fits. Nothing on it about the cloud that the sources don't say.
+The gateway is self-hosted only – there is no cloud version. No page mentions a cloud, a hosted version or a twive
+URL to connect to. The overview (*Self-hosted*) and `self-hosting/requirements.mdx` say so once, other pages don't
+repeat it.
 
-- **Words:** *the cloud* and *self-hosted* / *your own gateway* – not "hosted gateway" or "managed".
-- **Self-hosted pages** (Self-hosting, Configuration, Operations) start with
-  `<SelfHostedOnly />` from `/snippets/eventsub-gateway/self-hosted-only.mdx` (German pages: `/snippets/de/…`), right
-  after the frontmatter.
+- **Words:** *your gateway* – *self-hosted* only where a page says how the gateway is run.
 - **Values that are settings** (a variable in `configuration/variables.mdx`) are written *by default* in guides and
   reference: "2 minutes by default". A fixed value never gets *by default*. German pages write *standardmäßig*. What
-  *by default* means is explained once – in the overview and on `cloud-or-self-hosted.mdx` (*What stays the same*) –
-  not in a callout on every page.
-- **Where cloud and self-hosted differ in a guide** (URLs, a step only you can do), say both: a table with the rows
-  `Cloud` and `Self-hosted`, or a bullet starting with **Self-hosted:**. Not as `<Tabs>` – tabs are only One instance /
-  Several instances.
-- What the cloud uses isn't in any repository yet – never state a cloud value; leave the `TODO` comments.
+  *by default* means is explained once, in the overview – not in a callout on every page.
 
 ## Components
 
@@ -193,10 +185,10 @@ gives and costs you, and who it fits. Nothing on it about the cloud that the sou
 
 ## Example URLs
 
-| Pages                                 | WebSocket                     | HTTP                                    |
-|---------------------------------------|-------------------------------|-----------------------------------------|
-| guides, reference, Get started        | `wss://gateway.twive.app/?v=1` | `https://api.twive.app`                |
-| self-hosting, configuration, operations | `wss://gateway.example.com/?v=1` | `https://api.example.com`            |
+| Pages          | WebSocket                        | HTTP                      |
+|----------------|----------------------------------|---------------------------|
+| every page     | `wss://gateway.example.com/?v=1` | `https://api.example.com` |
+| run locally – the quickstart, *On your own computer* | `ws://localhost:3001/?v=1` | `http://localhost:3000` |
 
 ## MDX
 

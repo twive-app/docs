@@ -4,10 +4,6 @@ description: "Start the gateway with Docker Compose – on a server or on your o
 icon: "docker"
 ---
 
-import SelfHostedOnly from "/snippets/eventsub-gateway/self-hosted-only.mdx";
-
-<SelfHostedOnly />
-
 `compose.yml` starts the gateway (`ghcr.io/twive-app/eventsub-gateway:latest`) behind a small load balancer and a
 Redis with persistence. Check the [requirements](/eventsub-gateway/self-hosting/requirements) first.
 
@@ -252,4 +248,4 @@ twitch event trigger stream.online -t <any user id> \
   -F "$CALLBACK" -s "$SECRET"
 ```
 
-Then [connect an app](/eventsub-gateway/overview#connect-an-app) – the same as on the cloud, with your own URL.
+Then [connect an app](/eventsub-gateway/overview#connect-an-app) with the URL of your gateway.

@@ -4,10 +4,6 @@ description: "Die Redis-Daten des Gateways sichern und wiederherstellen."
 icon: "floppy-disk"
 ---
 
-import SelfHostedOnly from "/snippets/de/eventsub-gateway/self-hosted-only.mdx";
-
-<SelfHostedOnly />
-
 Redis ist der einzige Ort, an dem das Gateway seinen Zustand hält. Ihn zu verlieren ist nicht fatal – beim nächsten
 IDENTIFY bekommt jede App einen neuen Conduit, und das Gateway übernimmt die Nutzer und öffentlichen Subscriptions vom
 alten (siehe [Redis](/de/eventsub-gateway/configuration/redis)) – aber jede Session ist weg: Clients müssen erneut

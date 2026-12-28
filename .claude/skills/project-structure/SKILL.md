@@ -29,7 +29,6 @@ Every page, with the icon in its frontmatter:
 index.mdx                                   compass             Welcome – introduction, one card per tool
 eventsub-gateway/                                               tab EventSub Gateway (tower-cell)
 ├── overview.mdx                            circle-info         Get started (rocket)
-├── cloud-or-self-hosted.mdx                scale-balanced
 ├── quickstart.mdx                          bolt
 ├── getting-help.mdx                        life-ring
 ├── guides/                                                     Guides (book-open)
@@ -63,13 +62,11 @@ eventsub-gateway/                                               tab EventSub Gat
     ├── event-types.mdx                     key
     ├── close-codes.mdx                     door-closed
     └── openapi.yaml                                            HTTP API (plug) – generated pages
-snippets/eventsub-gateway/                                      callouts imported by pages – never pages themselves
-└── self-hosted-only.mdx
 ```
 
 The order in the tree is the order in `docs.json`. `de/` mirrors it page for page (`de/index.mdx`,
-`de/eventsub-gateway/…`, `de/eventsub-gateway/reference/openapi.yaml`); `snippets/de/eventsub-gateway/` holds the
-German callouts. `language-switcher.js` (root) is the language switcher in the navbar (`design`).
+`de/eventsub-gateway/…`, `de/eventsub-gateway/reference/openapi.yaml`). `language-switcher.js` (root) is the language
+switcher in the navbar (`design`).
 
 ## Navigation
 
@@ -81,8 +78,7 @@ German callouts. `language-switcher.js` (root) is the language switcher in the n
 - `tabs`: **Welcome** (icon `house`, one group *Welcome* with `index`; German both *Willkommen*), then **one tab per
   tool** with everything about it.
   The EventSub Gateway tab (`tower-cell`) has the groups Get started, Guides, Self-hosting, Configuration,
-  Operations, Reference and HTTP API. Tab → group → page, **never deeper** – no nested groups. No `tag` on groups – the
-  self-hosted pages say so in a callout at the top (`writing-pages`).
+  Operations, Reference and HTTP API. Tab → group → page, **never deeper** – no nested groups. No `tag` on groups.
 - `global.anchors`: links above the sidebar on every page – today only GitHub.
 - `navbar`: none – no links and no primary button. The navbar shows only the language switcher (`design`); GitHub is
   in the sidebar anchor and the footer.
@@ -142,7 +138,6 @@ In both languages: a tab in `docs.json` with an icon, a folder `<tool>/` (and `d
 | Content                                                        | Place                                                  |
 |----------------------------------------------------------------|--------------------------------------------------------|
 | what a tool is, first steps, where to get help                 | `<tool>/overview`, `quickstart`, `getting-help`        |
-| what differs between the hosted tool and your own              | `<tool>/cloud-or-self-hosted`                          |
 | how to do something with the tool, with examples               | `<tool>/guides/`                                       |
 | installing and running it yourself                             | `<tool>/self-hosting/`                                 |
 | environment variables, limits, the datastore                   | `<tool>/configuration/`                                |

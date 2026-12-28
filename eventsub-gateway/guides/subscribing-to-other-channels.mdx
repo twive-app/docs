@@ -8,10 +8,8 @@ Next to the WebSocket, the gateway's HTTP server has endpoints for your applicat
 subscribe to events of channels that never authorized it. Every endpoint is described in the reference:
 [EventSub Gateway HTTP API](/eventsub-gateway/reference/http-api/list-subscriptions).
 
-| Server      | Base URL                                                                                                         |
-|-------------|------------------------------------------------------------------------------------------------------------------|
-| Cloud       | `https://api.twive.app`                                                                                          |
-| Self-hosted | the host of the webhook, e.g. `https://api.example.com` (see [reverse proxy](/eventsub-gateway/self-hosting/reverse-proxy)) |
+The base URL is the host of the webhook, e.g. `https://api.example.com` (see
+[reverse proxy](/eventsub-gateway/self-hosting/reverse-proxy)); locally it is `http://localhost:3000`.
 
 ## Authentication
 
@@ -21,7 +19,7 @@ Send your client id and secret as Basic authentication – the same credentials 
 <CodeGroup dropdown>
 ```js Authentication
 const api =
-    "https://api.twive.app/twitch/subscriptions";
+    "https://api.example.com/twitch/subscriptions";
 const id = process.env.TWITCH_CLIENT_ID;
 const secret = process.env.TWITCH_CLIENT_SECRET;
 const auth = "Basic " + btoa(`${id}:${secret}`);
@@ -37,7 +35,7 @@ import os
 
 import requests
 
-api = "https://api.twive.app/twitch/subscriptions"
+api = "https://api.example.com/twitch/subscriptions"
 auth = (
     os.environ["TWITCH_CLIENT_ID"],
     os.environ["TWITCH_CLIENT_SECRET"],

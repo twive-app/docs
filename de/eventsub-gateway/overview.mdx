@@ -18,8 +18,7 @@ die Webhooks von Twitch und kümmert sich um den Conduit und die Subscriptions �
   wenn etwas nicht funktioniert.
 </Warning>
 
-Du kannst dich mit der Cloud unter `wss://gateway.twive.app/?v=1` verbinden oder ein eigenes Gateway betreiben – siehe
-[Cloud oder selbst gehostet](/de/eventsub-gateway/cloud-or-self-hosted).
+Du betreibst das Gateway selbst, auf deinem eigenen Server oder Rechner – siehe [selbst gehostet](#self-hosted).
 
 ## So funktioniert es {#how-it-works}
 
@@ -40,21 +39,22 @@ der Zwischenzeit autorisiert haben, müssen sie erneut autorisieren. Nach länge
 das Gateway deine Anwendung vollständig, und alle Nutzer müssen sie erneut autorisieren (siehe
 [inaktive Apps](/de/eventsub-gateway/configuration/limits#inactive-apps)).
 
-## Cloud oder selbst gehostet {#cloud-or-self-hosted}
+## Selbst gehostet {#self-hosted}
 
-Das Gateway läuft als **Cloud** unter `gateway.twive.app` oder **selbst gehostet** auf deinem eigenen Server – dieselbe
-Software und dasselbe Protokoll, nur die URL ändert sich. Was sich unterscheidet, was dir jede Variante bringt und
-welche zu dir passt: [Cloud oder selbst gehostet](/de/eventsub-gateway/cloud-or-self-hosted).
+Das Gateway gibt es nur selbst gehostet – eine Cloud-Version gibt es nicht. Du betreibst es mit
+[Docker Compose](/de/eventsub-gateway/self-hosting/docker-compose), als
+[eigenständige Programmdatei](/de/eventsub-gateway/self-hosting/without-docker) oder im
+[Pelican Panel](/de/eventsub-gateway/self-hosting/pelican); was du dafür brauchst, steht unter
+[Voraussetzungen](/de/eventsub-gateway/self-hosting/requirements). Diese Seiten verwenden `wss://gateway.example.com`
+und `https://api.example.com` als Beispiel-URLs – setze die deines Gateways ein.
 
-Werte, die diese Seiten als **standardmäßig** angeben – Timeouts, Buffer-Größen, Limits –, sind die Standardwerte eines
-selbst gehosteten Gateways; die der Cloud sind noch nicht veröffentlicht (siehe
-[was gleich bleibt](/de/eventsub-gateway/cloud-or-self-hosted#what-stays-the-same)).
+Werte, die diese Seiten als **standardmäßig** angeben – Timeouts, Buffer-Größen, Limits –, sind Einstellungen, die du
+ändern kannst (siehe [Variablen](/de/eventsub-gateway/configuration/variables)).
 
 ## Dein Client Secret {#your-client-secret}
 
-IDENTIFY und RESUME tragen beide Client-ID und Secret deiner Twitch-Anwendung – in der Cloud wie auf deinem eigenen
-Gateway. Das Client Secret dient nur dazu, ein App Access Token zu holen; das Gateway speichert einen Hash, nie das
-Secret. Secrets und Tokens erscheinen nie in Logs, und wiederholt falsche Zugangsdaten sperren die Adresse für eine
+IDENTIFY und RESUME tragen beide Client-ID und Secret deiner Twitch-Anwendung. Das Client Secret dient nur dazu, ein
+App Access Token zu holen; das Gateway speichert einen Hash, nie das Secret. Secrets und Tokens erscheinen nie in Logs, und wiederholt falsche Zugangsdaten sperren die Adresse für eine
 Weile (siehe [Verbindungslimits](/de/eventsub-gateway/configuration/limits#connection-limits)).
 
 Weil das Secret nie gespeichert wird, kann nur ein IDENTIFY oder RESUME das App Access Token erneuern – das Gateway
@@ -65,7 +65,7 @@ bittet deinen Client einen Tag vor Ablauf des Tokens, sich neu zu verbinden (sie
 
 Für App-Entwickler in Kürze:
 
-1. Verbinde dich mit `wss://gateway.twive.app/?v=1` und sende IDENTIFY mit Client-ID und Secret deiner Twitch-App,
+1. Verbinde dich mit `wss://gateway.example.com/?v=1` und sende IDENTIFY mit Client-ID und Secret deiner Twitch-App,
    optional `botUserId` (nötig für Chat-Events über `channel:bot`), `subscriptionTypes` (nur diese Typen werden für
    deine Nutzer abonniert) und einen `events`-Filter (nur diese erreichen diese Session).
 2. Nutzer autorisieren deine App wie gewohnt per OAuth mit den Scopes, die du brauchst. Das Gateway empfängt das

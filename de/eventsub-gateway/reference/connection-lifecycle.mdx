@@ -10,11 +10,11 @@ Wie ein Client diese Opcodes nutzt – mit einem Beispiel –, erklärt die Anle
 ## Verbinden {#connecting}
 
 ```
-wss://gateway.twive.app/?v=1
+wss://gateway.example.com/?v=1
 ```
 
-Das ist die Cloud. Ein selbst gehostetes Gateway hat seinen eigenen Host – z. B. `wss://gateway.example.com` hinter
-deinem Reverse Proxy (siehe [Reverse Proxy und TLS](/de/eventsub-gateway/self-hosting/reverse-proxy)), lokal
+`gateway.example.com` steht für den Host deines Gateways hinter deinem Reverse Proxy (siehe
+[Reverse Proxy und TLS](/de/eventsub-gateway/self-hosting/reverse-proxy)); lokal verbindest du dich mit
 `ws://localhost:3001`. Für RESUME verbindest du dich erneut mit derselben URL.
 
 | Query-Parameter | Wert  |   Pflicht   | Beschreibung                                                                                                                                                            |

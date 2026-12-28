@@ -4,10 +4,6 @@ description: "Mehrere Gateway-Instanzen auf einem Redis als ein Gateway betreibe
 icon: "clone"
 ---
 
-import SelfHostedOnly from "/snippets/de/eventsub-gateway/self-hosted-only.mdx";
-
-<SelfHostedOnly />
-
 Beliebig viele Gateway-Instanzen können nebeneinander laufen – auf einem Host oder mehreren – als ein Gateway. Gib
 allen dieselbe Redis-Datenbank (`REDIS_*`, `REDIS_KEY_PREFIX`), dasselbe `TWITCH_WEBHOOK_SECRET` und dieselbe
 `TWITCH_WEBHOOK_CALLBACK_URL`, und stell sie für beide Ports hinter einen Load Balancer (oder deinen Reverse Proxy mit
